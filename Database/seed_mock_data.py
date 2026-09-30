@@ -1,0 +1,191 @@
+"""
+Seed the database with random mock applications so the Dashboard and
+Applications sections have realistic data to visualize.
+
+Usage (from the project root):
+
+    python -m Database.seed_mock_data
+    python -m Database.seed_mock_data --count 60
+    python -m Database.seed_mock_data --reset
+"""
+
+import argparse
+import random
+import sys
+from datetime import date, timedelta
+from pathlib import Path
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from Database.database import Database
+
+INSERT_MOCK_APPLICATION = """
+
+INSERT INTO applications(
+
+company, job, status, date_sent, date_closed, resume_id,
+job_description, skills_have, skills_missing,
+ats_score, keyword_match, interest_level,
+interview, interview_date, interview_description,
+notes, job_url
+
+)
+
+VALUES(
+
+%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s
+
+)
+
+"""
+
+INSERT_MOCK_RESUME = """
+
+INSERT INTO resumes(filename, filepath, file_type)
+
+VALUES(%s,%s,%s)
+
+RETURNING id
+
+"""
+
+DELETE_ALL_APPLICATIONS = "DELETE FROM applications"
+DELETE_ALL_RESUMES = "DELETE FROM resumes"
+
+COMPANIES = [
+    "Google", "Microsoft", "Amazon", "Meta", "Netflix", "Spotify",
+    "Airbnb", "Stripe", "Shopify", "Datadog", "GitLab", "Figma",
+    "Notion", "Palantir", "Snowflake", "Databricks", "Salesforce",
+    "Adobe", "Intel", "IBM", "Uber", "Lyft", "Dropbox", "Slack",
+    "Atlassian", "Cloudflare", "Twilio", "Zoom", "HubSpot", "Asana",
+]
+
+JOBS = [
+    "Software Engineer", "Backend Developer", "Frontend Developer",
+    "Full Stack Developer", "Data Scientist", "Data Analyst",
+    "DevOps Engineer", "Site Reliability Engineer", "Cloud Engineer",
+    "Machine Learning Engineer", "QA Engineer", "Product Manager",
+    "Mobile Developer", "Platform Engineer", "Security Engineer",
+]
+
+STATUSES = ["In Progress", "Interview", "Accepted", "Rejected", "Pending"]
+STATUS_WEIGHTS = [35, 20, 10, 25, 10]
+
+SKILLS_HAVE_POOL = [
+    "Python", "SQL", "FastAPI", "Django", "React", "TypeScript",
+    "Docker", "Git", "REST APIs", "PostgreSQL", "Pandas", "Linux",
+]
+
+SKILLS_MISSING_POOL = [
+    "Kubernetes", "AWS", "Terraform", "Go", "GraphQL", "Kafka",
+    "Rust", "CI/CD", "Redis", "Scala",
+]
+
+NOTES_POOL = [
+    "Recruiter reached out on LinkedIn.",
+    "Referred by a former colleague.",
+    "Applied through the company careers page.",
+    "Waiting to hear back after the first call.",
+    "Strong culture fit, salary range unclear.",
+    "",
+    "",
+]
+
+INTERVIEW_DESCRIPTIONS = [
+    "Technical screen - data structures & algorithms",
+    "Behavioral round with hiring manager",
+    "Onsite loop - system design + coding",
+    "Take-home assignment review",
+    "Final round with team lead and director",
+]
+
+RESUME_FILES = [
+    ("Resume_SoftwareEngineer.pdf", "pdf"),
+    ("Resume_DataScience.pdf", "pdf"),
+    ("Resume_FullStack.docx", "docx"),
+]
+
+
+def random_date_sent(today):
+    days_back = random.randint(0, 180)
+    return today - timedelta(days=days_back)
+
+
+def build_application(today, resume_ids):
+    status = random.choices(STATUSES, weights=STATUS_WEIGHTS, k=1)[0]
+    date_sent = random_date_sent(today)
+
+    date_closed = None
+    if status in ("Accepted", "Rejected"):
+        date_closed = date_sent + timedelta(days=random.randint(3, 45))
+        if date_closed > today:
+            date_closed = today
+
+    interview = status in ("Interview", "Accepted") or random.random() < 0.15
+    interview_date = None
+    interview_description = ""
+    if interview:
+        interview_date = date_sent + timedelta(days=random.randint(5, 30))
+        interview_description = random.choice(INTERVIEW_DESCRIPTIONS)
+
+    company = random.choice(COMPANIES)
+    job = random.choice(JOBS)
+
+    return (
+        company,
+        job,
+        status,
+        date_sent,
+        date_closed,
+        random.choice(resume_ids) if resume_ids and random.random() < 0.6 else None,
+        f"{job} role at {company}. Looking for someone to help build and scale our platform.",
+        ", ".join(random.sample(SKILLS_HAVE_POOL, k=4)),
+        ", ".join(random.sample(SKILLS_MISSING_POOL, k=2)),
+        random.randint(35, 99),
+        random.randint(20, 100),
+        random.randint(1, 10),
+        interview,
+        interview_date,
+        interview_description,
+        random.choice(NOTES_POOL),
+        f"https://careers.{company.lower().replace(' ', '')}.example.com/job/{random.randint(1000, 9999)}",
+    )
+
+
+def seed(db, count, reset):
+    if reset:
+        db.execute(DELETE_ALL_APPLICATIONS)
+        db.execute(DELETE_ALL_RESUMES)
+
+    resume_ids = []
+    for filename, file_type in RESUME_FILES:
+        row = db.execute_returning(
+            INSERT_MOCK_RESUME,
+            (filename, f"/mock/resumes/{filename}", file_type),
+        )
+        if row:
+            resume_ids.append(row["id"])
+
+    today = date.today()
+    for _ in range(count):
+        db.execute(INSERT_MOCK_APPLICATION, build_application(today, resume_ids))
+
+    print(f"Inserted {count} mock applications and {len(resume_ids)} mock resumes.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--count", type=int, default=40, help="Number of mock applications to create")
+    parser.add_argument("--reset", action="store_true", help="Delete existing applications/resumes first")
+    args = parser.parse_args()
+
+    db = Database()
+    try:
+        seed(db, args.count, args.reset)
+    finally:
+        db.close()
+
+
+if __name__ == "__main__":
+    main()

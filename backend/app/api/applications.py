@@ -1,0 +1,107 @@
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+
+from ..deps import get_db
+from ..schemas.application import ApplicationCreate, ApplicationOut, ApplicationUpdate, ResumeAttached
+from ..services import application_service
+
+router = APIRouter(prefix="/api/applications", tags=["applications"])
+
+
+@router.get("", response_model=list[ApplicationOut])
+def list_applications(db=Depends(get_db)):
+    return application_service.list_applications(db)
+
+
+@router.post("", response_model=ApplicationOut, status_code=201)
+async def create_application(
+    company: str = Form(...),
+    job: str = Form(...),
+    status: str = Form("In Progress"),
+    job_description: str = Form(""),
+    skills_have: str = Form(""),
+    skills_missing: str = Form(""),
+    job_url: str = Form(""),
+    interest_level: int = Form(5),
+    ats_score: int | None = Form(None),
+    keyword_match: int = Form(0),
+    notes: str = Form(""),
+    file: UploadFile | None = File(None),
+    db=Depends(get_db),
+):
+    payload = ApplicationCreate(
+        company=company,
+        job=job,
+        status=status,
+        job_description=job_description,
+        skills_have=skills_have,
+        skills_missing=skills_missing,
+        job_url=job_url,
+        interest_level=interest_level,
+        ats_score=ats_score,
+        keyword_match=keyword_match,
+        notes=notes,
+    )
+
+    filename = None
+    file_bytes = None
+    file_type = None
+    if file is not None and file.filename:
+        filename = file.filename
+        file_bytes = await file.read()
+        file_type = Path(filename).suffix.lstrip(".").lower() or "unknown"
+
+    return application_service.create_application(
+        db, payload, filename=filename, file_bytes=file_bytes, file_type=file_type
+    )
+
+
+@router.get("/{application_id}", response_model=ApplicationOut)
+def get_application(application_id: int, db=Depends(get_db)):
+    application = application_service.get_application(db, application_id)
+    if not application:
+        raise HTTPException(status_code=404, detail="Application not found")
+    return application
+
+
+@router.put("/{application_id}", response_model=ApplicationOut)
+def update_application(application_id: int, payload: ApplicationUpdate, db=Depends(get_db)):
+    application = application_service.update_application(db, application_id, payload)
+    if not application:
+        raise HTTPException(status_code=404, detail="Application not found")
+    return application
+
+
+@router.delete("/{application_id}", status_code=204)
+def delete_application(application_id: int, db=Depends(get_db)):
+    application_service.delete_application(db, application_id)
+
+
+@router.get("/{application_id}/resume")
+def download_resume(application_id: int, db=Depends(get_db)):
+    application = application_service.get_application(db, application_id)
+    if not application or not application.get("resume_filepath"):
+        raise HTTPException(status_code=404, detail="No resume linked to this application")
+
+    filepath = Path(application["resume_filepath"])
+    if not filepath.exists():
+        raise HTTPException(status_code=404, detail="Resume file is missing on disk")
+
+    return FileResponse(
+        filepath,
+        filename=application.get("resume_filename") or filepath.name,
+        content_disposition_type="inline",
+    )
+
+
+@router.post("/{application_id}/resume", response_model=ResumeAttached)
+async def upload_resume(application_id: int, file: UploadFile, db=Depends(get_db)):
+    application = application_service.get_application(db, application_id)
+    if not application:
+        raise HTTPException(status_code=404, detail="Application not found")
+
+    file_bytes = await file.read()
+    file_type = Path(file.filename or "").suffix.lstrip(".").lower() or "unknown"
+    return application_service.attach_resume(db, application_id, file.filename, file_bytes, file_type)
