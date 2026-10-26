@@ -1,32 +1,22 @@
-# React + TypeScript + Vite
+# CV Manager - frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+React 19 + TypeScript + Vite single-page app for CV Manager. See the
+[root README](../README.md) for setup and [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md)
+for how it talks to the backend.
 
-Currently, two official plugins are available:
-
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```bash
+npm ci              # install exact locked versions
+npm run dev         # http://localhost:5173 (proxies /api to http://127.0.0.1:8000)
+npm run typecheck   # tsc --noEmit for app + vite config
+npm run lint        # oxlint
+npm test            # vitest (pure helpers and the fetch client)
+npm run build       # type-check + production bundle in dist/
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+Layout:
+
+- `src/api/` - fetch wrapper (`client.ts`) and one React Query hook module per backend router.
+- `src/types/` - TypeScript mirrors of the backend's Pydantic response models.
+- `src/pages/<section>/` - one folder per route; page-specific hooks live next to the page.
+- `src/components/layout/AppShell.tsx` - top navigation and route outlet.
+- `src/theme/tokens.ts` - colours shared by Tailwind classes and Recharts.
