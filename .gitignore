@@ -17,3 +17,6 @@ node_modules/
 frontend/dist/
 storage/profile.json
 .ruff_cache/
+
+storage/base_document.tex
+storage/characteristics_document.md

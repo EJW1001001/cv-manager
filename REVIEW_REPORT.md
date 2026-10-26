@@ -108,7 +108,7 @@ Also hardened:
 ## Quality changes
 
 - **Security / secrets**:
-  - Removed the hard-coded default PostgreSQL password `"REMOVED_USE_DB_PASSWORD_ENV_VAR"` from `Database.__init__`; it now reads `DB_PASSWORD`. Constructor arguments now take precedence over env vars; previously env vars silently overrode them.
+  - Removed the hard-coded default PostgreSQL password (value removed from this report) from `Database.__init__`; it now reads `DB_PASSWORD`. Constructor arguments now take precedence over env vars; previously env vars silently overrode them.
   - Added `.env.example` with placeholders only.
 - **Silent failures**:
   - The PostgreSQL to SQLite fallback now logs a warning with the reason.

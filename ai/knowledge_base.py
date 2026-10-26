@@ -7,19 +7,39 @@
 
 Both are edited from the Resume Generator's Documents tab. Paths are relative to the
 working directory, so the backend must be started from the repository root.
+
+Both files hold personal data, so they are git-ignored. The repository ships fictional
+``*.example.*`` templates next to them; when the real file is missing, the example is
+used instead (with a logged hint) so a fresh clone still works.
 """
 
+import logging
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 BASE_DOCUMENT_PATH = "storage/base_document.tex"
 CHARACTERISTICS_DOCUMENT_PATH = "storage/characteristics_document.md"
 
 
+def _example_path(path: Path) -> Path:
+    """Return the sibling template of ``path`` (``base_document.tex`` -> ``base_document.example.tex``)."""
+    return path.with_name(f"{path.stem}.example{path.suffix}")
+
+
 def _read_text(path: str) -> str:
-    """Return the file's text, or ``""`` when it does not exist yet."""
+    """Return the file's text.
+
+    Falls back to the shipped ``*.example.*`` template (logging a hint) when the real
+    file does not exist, and to ``""`` when neither exists.
+    """
     file_path = Path(path)
     if not file_path.exists():
-        return ""
+        example = _example_path(file_path)
+        if not example.exists():
+            return ""
+        logger.warning("%s not found; using the example template %s. Copy it to %s and edit it.", file_path, example, file_path)
+        return example.read_text(encoding="utf-8")
     return file_path.read_text(encoding="utf-8")
 
 

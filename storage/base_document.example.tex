@@ -1,0 +1,88 @@
+\documentclass[11pt]{article}
+
+% ---------- Encoding ----------
+\usepackage[utf8]{inputenc}
+
+% ---------- Page layout ----------
+\usepackage[margin=0.4in, top=0.3in, bottom=0.3in]{geometry}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0pt}
+\linespread{0.92}
+\pagenumbering{gobble}
+
+% ---------- Lists ----------
+\usepackage{enumitem}
+\setlist[itemize]{noitemsep, topsep=0pt, parsep=1pt, partopsep=0pt, leftmargin=12pt}
+
+% ---------- Links ----------
+\usepackage[hidelinks]{hyperref}
+
+% ---------- Section formatting ----------
+\usepackage{titlesec}
+\titleformat{\section}{\centering\bfseries}{}{0em}{}[\vspace{-2pt}\titlerule]
+\titlespacing{\section}{0pt}{5pt}{3pt}
+
+\begin{document}
+
+% ---------- Header ----------
+% EXAMPLE TEMPLATE: copy this file to storage/base_document.tex and replace every
+% placeholder with your own details. storage/base_document.tex is git-ignored.
+\begin{center}
+{\Large \textbf{JANE DOE --- SOFTWARE ENGINEER}}\\[2pt]
+City, Country \;|\; +00 000-0000 \;|\;
+\href{mailto:jane.doe@example.com}{jane.doe@example.com}\\[2pt]
+\href{https://www.linkedin.com/in/jane-doe-example}{linkedin.com/in/jane-doe-example}
+\;|\;
+\href{https://github.com/jane-doe-example}{github.com/jane-doe-example}
+\end{center}
+
+\vspace{2pt}
+
+% ---------- Profile ----------
+\section*{Profile}
+
+Software engineer with experience in \textbf{backend development, data pipelines and machine learning}. Replace this paragraph with a two or three line summary of your profile.
+
+\vspace{2pt}
+
+% ---------- Education ----------
+\section*{Education}
+
+\textbf{Example University} \hfill GPA: X.X / 10\\
+B.Sc. in Computer Science
+
+\vspace{2pt}
+
+% ---------- Core Skills ----------
+\section*{Core Skills}
+
+\textbf{Languages:} Python, TypeScript, SQL
+
+\textbf{Tools:} Git, Docker, PostgreSQL
+
+\vspace{2pt}
+
+% ---------- Selected Technical Projects ----------
+\section*{Selected Technical Projects}
+
+\textbf{Project Name} \hfill \textit{Year}
+\begin{itemize}
+  \item One line describing what you built and the measurable result.
+  \item One line describing the technologies used.
+\end{itemize}
+
+\vspace{2pt}
+
+% ---------- Professional Experience ----------
+\section*{Professional Experience}
+
+\textbf{Role, Company} \hfill \textit{Start -- End}
+\begin{itemize}
+  \item Achievement stated with an action verb and a result.
+\end{itemize}
+
+\section*{Additional Information}
+
+\textbf{Languages:} Language (Native), Language (Level)
+
+\end{document}

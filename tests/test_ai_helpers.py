@@ -249,3 +249,18 @@ def test_fetch_job_emails_bad_login(monkeypatch):
     with pytest.raises(gmail_client.GmailError, match="App Password"):
         gmail_client.fetch_job_emails([], set())
     connection.logout.assert_called_once()
+
+
+def test_knowledge_base_falls_back_to_example_template(isolated_cwd):
+    """A missing personal file falls back to the shipped ``*.example.*`` template."""
+    storage = isolated_cwd / "storage"
+    storage.mkdir(exist_ok=True)
+    (storage / "base_document.example.tex").write_text("EXAMPLE TEX", encoding="utf-8")
+    (storage / "characteristics_document.example.md").write_text("# Example", encoding="utf-8")
+
+    assert knowledge_base.load_base_document() == "EXAMPLE TEX"
+    assert knowledge_base.load_characteristics_document() == "# Example"
+
+    # Once the real file exists it always wins over the example.
+    knowledge_base.save_base_document("REAL TEX")
+    assert knowledge_base.load_base_document() == "REAL TEX"

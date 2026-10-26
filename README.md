@@ -108,8 +108,17 @@ still runs. Generated resumes then simply keep the contact details from your LaT
 template.
 
 Your resume template (`storage/base_document.tex`) and skills catalogue
-(`storage/characteristics_document.md`) can be edited from the Resume Generator's
-document tabs.
+(`storage/characteristics_document.md`) hold your real CV text, so they are
+**git-ignored too**. The repository ships fictional templates next to them; copy and
+edit those:
+
+```bash
+cp storage/base_document.example.tex storage/base_document.tex
+cp storage/characteristics_document.example.md storage/characteristics_document.md
+```
+
+If they are missing, the app uses the examples (and logs a hint). Both can then be
+edited from the Resume Generator's document tabs.
 
 ### 4. Tectonic (LaTeX engine)
 
@@ -208,7 +217,7 @@ cv-manager/
 │   ├── pages/             # dashboard, applications, add-application, ats, inbox, profile, job-sites
 │   ├── components/layout/ # AppShell (navigation)
 │   ├── types/ theme/ utils/
-├── storage/               # template (.tex), skills (.md), prompts.json, profile.example.json
+├── storage/               # prompts.json + *.example.* templates (your real CV files are git-ignored)
 ├── launcher/              # Windows start/stop scripts and shortcut installer
 ├── tests/                 # pytest suite
 └── docs/ARCHITECTURE.md

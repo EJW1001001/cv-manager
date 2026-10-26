@@ -144,8 +144,10 @@ before writing to the DB. "Stop" and the time limit both set the event.
 
 | File | Tracked in git | Used by |
 |---|---|---|
-| `base_document.tex` | yes | LaTeX template; the LLM copies its preamble/header and rewrites the body. Editable in the UI. |
-| `characteristics_document.md` | yes | Full catalogue of skills/projects/experience the LLM may use. Editable in the UI. |
+| `base_document.example.tex` | yes | Fictional LaTeX template; fallback when `base_document.tex` is missing. |
+| `base_document.tex` | **no** (personal data) | Your LaTeX template; the LLM copies its preamble/header and rewrites the body. Editable in the UI. |
+| `characteristics_document.example.md` | yes | Fictional skills catalogue; fallback when the real one is missing. |
+| `characteristics_document.md` | **no** (personal data) | Full catalogue of skills/projects/experience the LLM may use. Editable in the UI. |
 | `prompts.json` | yes (`{}`) | User overrides of system prompts (`ai/prompts.py`). |
 | `profile.example.json` | yes | Empty template; fallback when `profile.json` is missing. |
 | `profile.json` | **no** (personal data) | Contact details stamped on drafts; shown in the Resume Viewer. |
