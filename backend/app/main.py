@@ -1,3 +1,9 @@
+"""FastAPI entry point: ``uvicorn backend.app.main:app`` (run from the repository root).
+
+The Vite dev server proxies ``/api`` to this app, so CORS only matters when the
+frontend is opened from another origin.
+"""
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -21,5 +27,6 @@ app.include_router(inbox.router)
 
 
 @app.get("/api/health")
-def health():
+def health() -> dict[str, str]:
+    """Liveness probe used by ``launcher/start.ps1`` to know the backend is up."""
     return {"status": "ok"}

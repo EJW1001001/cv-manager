@@ -1,3 +1,5 @@
+"""Pydantic models for ``GET /api/dashboard/overview``."""
+
 from pydantic import BaseModel
 
 

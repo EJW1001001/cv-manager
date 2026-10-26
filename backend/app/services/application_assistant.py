@@ -1,20 +1,37 @@
+""""Add Application" assistant: turn a pasted job posting (+ optional CV) into form fields.
+
+The LLM output is treated as untrusted: every field is coerced to the expected type and
+clamped to its valid range here, so the frontend always receives a well-formed draft.
+"""
+
 import io
 import json
 from pathlib import Path
+from typing import Any
 
 from ai import deepseek_client
 from ai.knowledge_base import load_base_document, load_characteristics_document
 
-APPLICATION_STATUSES = ["In Progress", "Interview", "Accepted", "Rejected", "Pending"]
+from ..schemas.application import APPLICATION_STATUSES
+
 CV_CHAR_LIMIT = 15000
 POSTING_CHAR_LIMIT = 20000
 
 
 class AssistantInputError(ValueError):
-    pass
+    """The user's input (posting text or CV file) cannot be used. Maps to HTTP 400."""
 
 
-def extract_cv_text(filename, file_bytes):
+def extract_cv_text(filename: str | None, file_bytes: bytes) -> str:
+    """Extract plain text from an uploaded CV (PDF, DOCX, JSON or any text file).
+
+    Returns:
+        The text, truncated to ``CV_CHAR_LIMIT`` characters to bound prompt size.
+
+    Raises:
+        AssistantInputError: The file cannot be parsed or contains no text
+            (typically a scanned PDF).
+    """
     suffix = Path(filename or "").suffix.lower()
     try:
         if suffix == ".pdf":
@@ -42,26 +59,49 @@ def extract_cv_text(filename, file_bytes):
     return text[:CV_CHAR_LIMIT]
 
 
-def _knowledge_base_cv():
+def _knowledge_base_cv() -> str:
     # Without an uploaded CV, fall back to the Resume Generator's Knowledge Base.
     parts = [load_base_document().strip(), load_characteristics_document().strip()]
     return "\n\n".join(part for part in parts if part)[:CV_CHAR_LIMIT]
 
 
-def _int_in_range(value, low, high, default):
+def _int_in_range(value: Any, low: int, high: int, default: int | None) -> int | None:
+    """Parse ``value`` as a rounded int clamped to ``[low, high]``; ``default`` if unparseable."""
     try:
-        return max(low, min(high, int(round(float(value)))))
-    except (TypeError, ValueError):
+        return max(low, min(high, round(float(value))))
+    except (TypeError, ValueError, OverflowError):
         return default
 
 
-def _as_text(value):
+def _as_text(value: Any) -> str:
+    """Normalise an LLM field to a string; lists become comma-separated."""
     if isinstance(value, list):
         return ", ".join(str(item).strip() for item in value if str(item).strip())
     return str(value or "").strip()
 
 
-def analyze(job_posting, job_url="", cv_filename=None, cv_bytes=None):
+def analyze(
+    job_posting: str,
+    job_url: str = "",
+    cv_filename: str | None = None,
+    cv_bytes: bytes | None = None,
+) -> dict[str, Any]:
+    """Ask DeepSeek to fill the Add Application form.
+
+    Args:
+        job_posting: Raw posting text (any language, may contain page noise).
+        job_url: Optional posting URL.
+        cv_filename: Name of the uploaded CV, used to pick the parser.
+        cv_bytes: Uploaded CV content. When empty, the Resume Generator knowledge base
+            (LaTeX template + characteristics document) is used instead.
+
+    Returns:
+        A dict matching ``ApplicationDraftOut``; ``cv_source`` says which CV was used.
+
+    Raises:
+        AssistantInputError: Empty posting or unreadable CV.
+        ai.deepseek_client.DeepSeekError: The LLM call failed.
+    """
     job_posting = (job_posting or "").strip()
     if not job_posting:
         raise AssistantInputError("Paste the job description first.")

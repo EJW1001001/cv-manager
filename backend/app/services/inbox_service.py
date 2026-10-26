@@ -1,5 +1,15 @@
-from datetime import date
+"""Gmail inbox agent: turn recent job-related emails into suggested application updates.
 
+Flow: :func:`sync_inbox` fetches unseen job-looking emails over IMAP
+(:mod:`ai.gmail_client`), asks DeepSeek to classify them in batches, and stores one
+``email_suggestions`` row per email. Nothing touches the applications table until the
+user accepts a suggestion (:func:`accept_suggestion`) in the Inbox page.
+"""
+
+from datetime import date
+from typing import Any, Literal
+
+from ai import deepseek_client, gmail_client
 from Database.queries import (
     GET_ALL_APPLICATIONS,
     GET_EMAIL_SUGGESTION,
@@ -8,12 +18,10 @@ from Database.queries import (
     INSERT_EMAIL_SUGGESTION,
     UPDATE_EMAIL_SUGGESTION_STATE,
 )
-from ai import deepseek_client, gmail_client
 
-from ..schemas.application import ApplicationCreate, ApplicationUpdate
+from ..schemas.application import APPLICATION_STATUSES, ApplicationCreate, ApplicationUpdate
 from . import application_service
 
-APPLICATION_STATUSES = ["In Progress", "Interview", "Accepted", "Rejected", "Pending"]
 CATEGORIES = {
     "application_received", "interview", "assessment", "rejection", "offer",
     "recruiter_outreach", "other_update", "not_job_related",
@@ -27,11 +35,13 @@ STATE_FILTERS = {
 }
 
 
-def get_status():
+def get_status() -> dict[str, Any]:
+    """Return whether Gmail credentials are configured (never the password itself)."""
     return gmail_client.status()
 
 
-def _parse_date(value):
+def _parse_date(value: Any) -> str | None:
+    """Return ``value`` as an ISO date string, or ``None`` if it is not a valid date."""
     if not value:
         return None
     try:
@@ -40,7 +50,17 @@ def _parse_date(value):
         return None
 
 
-def _clean_result(result, emails, application_ids):
+def _clean_result(
+    result: dict[str, Any], emails: list[dict], application_ids: set[int]
+) -> tuple[int, dict[str, Any]] | None:
+    """Validate one LLM classification against the batch it belongs to.
+
+    Unknown categories/statuses are downgraded, and an ``application_id`` the LLM
+    invented (not in ``application_ids``) is dropped rather than trusted.
+
+    Returns:
+        ``(email_index, fields)`` or ``None`` when the result cannot be matched to an email.
+    """
     try:
         index = int(result.get("email_index"))
     except (TypeError, ValueError):
@@ -71,7 +91,17 @@ def _clean_result(result, emails, application_ids):
     }
 
 
-def sync_inbox(db):
+def sync_inbox(db) -> dict[str, int]:
+    """Fetch, classify and store new job-related emails. Runs as a background job.
+
+    Returns:
+        Counters for the Inbox page: ``scanned``, ``analyzed``, ``new_suggestions``,
+        ``ignored``.
+
+    Raises:
+        ai.gmail_client.GmailError: Gmail is not configured or unreachable.
+        ai.deepseek_client.DeepSeekError: Classification failed.
+    """
     applications = db.fetch_all(GET_ALL_APPLICATIONS)
     processed = {row["message_id"] for row in db.fetch_all(GET_PROCESSED_EMAIL_IDS)}
 
@@ -132,17 +162,41 @@ def sync_inbox(db):
     }
 
 
-def list_suggestions(db, view):
+def list_suggestions(db, view: Literal["pending", "history"]) -> list[dict[str, Any]]:
+    """Return pending suggestions, or the accepted/dismissed history, newest first."""
     return db.fetch_all(GET_EMAIL_SUGGESTIONS, STATE_FILTERS[view])
 
 
-def _email_note(suggestion):
+def _email_note(suggestion: dict[str, Any]) -> str:
+    """One-line note appended to the application so the email trail stays visible."""
     received = suggestion.get("received_at")
     day = received.strftime("%Y-%m-%d") if hasattr(received, "strftime") else date.today().isoformat()
     return f"[Email {day}] {suggestion['subject']} — {suggestion['summary']}".strip()
 
 
-def accept_suggestion(db, suggestion_id, application_id=None, status=None, create_new=False):
+def accept_suggestion(
+    db,
+    suggestion_id: int,
+    application_id: int | None = None,
+    status: str | None = None,
+    create_new: bool = False,
+) -> int:
+    """Apply a suggestion to an application (or create one) and mark it accepted.
+
+    Args:
+        db: The shared database.
+        suggestion_id: The suggestion to accept.
+        application_id: Override the application the LLM matched.
+        status: Override the suggested status (ignored if not a known status).
+        create_new: Always create a new application from the email.
+
+    Returns:
+        The id of the updated or created application.
+
+    Raises:
+        LookupError: The suggestion or its target application does not exist.
+        ValueError: The suggestion was already accepted or dismissed.
+    """
     suggestion = db.fetch_one(GET_EMAIL_SUGGESTION, (suggestion_id,))
     if not suggestion:
         raise LookupError("Suggestion not found")
@@ -175,7 +229,14 @@ def accept_suggestion(db, suggestion_id, application_id=None, status=None, creat
     return target_id
 
 
-def _apply_changes(db, application_id, status, interview_date, note):
+def _apply_changes(
+    db, application_id: int, status: str | None, interview_date: Any, note: str | None
+) -> bool:
+    """Merge status / interview date / note into an application. ``False`` if it is gone.
+
+    Moving to Rejected or Accepted also stamps ``date_closed`` (used for the dashboard's
+    average response time) unless it is already set.
+    """
     application = application_service.get_application(db, application_id)
     if not application:
         return False
@@ -195,7 +256,12 @@ def _apply_changes(db, application_id, status, interview_date, note):
     return True
 
 
-def dismiss_suggestion(db, suggestion_id):
+def dismiss_suggestion(db, suggestion_id: int) -> None:
+    """Mark a suggestion as dismissed without changing any application.
+
+    Raises:
+        LookupError: The suggestion does not exist.
+    """
     suggestion = db.fetch_one(GET_EMAIL_SUGGESTION, (suggestion_id,))
     if not suggestion:
         raise LookupError("Suggestion not found")

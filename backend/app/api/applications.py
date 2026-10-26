@@ -1,3 +1,5 @@
+"""``/api/applications`` routes: CRUD for tracked applications, resume files, AI pre-fill."""
+
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -27,16 +29,21 @@ def analyze_application(
     cv_filename, cv_bytes = None, None
     if file is not None and file.filename:
         cv_filename, cv_bytes = file.filename, file.file.read()
+    """Pre-fill the Add Application form from a posting (and optional CV) with DeepSeek.
+
+    Nothing is saved. 400 for bad input, 502 when DeepSeek fails.
+    """
     try:
         return application_assistant.analyze(job_description, job_url, cv_filename, cv_bytes)
     except application_assistant.AssistantInputError as error:
-        raise HTTPException(status_code=400, detail=str(error))
+        raise HTTPException(status_code=400, detail=str(error)) from error
     except DeepSeekError as error:
-        raise HTTPException(status_code=502, detail=str(error))
+        raise HTTPException(status_code=502, detail=str(error)) from error
 
 
 @router.get("", response_model=list[ApplicationOut])
 def list_applications(db=Depends(get_db)):
+    """List all applications, newest ``date_sent`` first."""
     return application_service.list_applications(db)
 
 
@@ -56,6 +63,7 @@ async def create_application(
     file: UploadFile | None = File(None),
     db=Depends(get_db),
 ):
+    """Create an application (multipart form, optional resume file). ``date_sent`` = today."""
     payload = ApplicationCreate(
         company=company,
         job=job,
@@ -85,6 +93,7 @@ async def create_application(
 
 @router.get("/{application_id}", response_model=ApplicationOut)
 def get_application(application_id: int, db=Depends(get_db)):
+    """Return one application or 404."""
     application = application_service.get_application(db, application_id)
     if not application:
         raise HTTPException(status_code=404, detail="Application not found")
@@ -93,6 +102,7 @@ def get_application(application_id: int, db=Depends(get_db)):
 
 @router.put("/{application_id}", response_model=ApplicationOut)
 def update_application(application_id: int, payload: ApplicationUpdate, db=Depends(get_db)):
+    """Replace an application's fields; 404 if it does not exist."""
     application = application_service.update_application(db, application_id, payload)
     if not application:
         raise HTTPException(status_code=404, detail="Application not found")
@@ -101,12 +111,14 @@ def update_application(application_id: int, payload: ApplicationUpdate, db=Depen
 
 @router.delete("/{application_id}", status_code=204)
 def delete_application(application_id: int, db=Depends(get_db)):
+    """Delete an application and its resume file if no other record uses it."""
     if not application_service.delete_application(db, application_id):
         raise HTTPException(status_code=404, detail="Application not found")
 
 
 @router.get("/{application_id}/resume")
 def download_resume(application_id: int, db=Depends(get_db)):
+    """Serve the linked resume inline (opens in the browser's PDF viewer)."""
     application = application_service.get_application(db, application_id)
     if not application or not application.get("resume_filepath"):
         raise HTTPException(status_code=404, detail="No resume linked to this application")
@@ -124,6 +136,7 @@ def download_resume(application_id: int, db=Depends(get_db)):
 
 @router.post("/{application_id}/resume", response_model=ResumeAttached)
 async def upload_resume(application_id: int, file: UploadFile, db=Depends(get_db)):
+    """Store an uploaded resume and link it to the application."""
     application = application_service.get_application(db, application_id)
     if not application:
         raise HTTPException(status_code=404, detail="Application not found")

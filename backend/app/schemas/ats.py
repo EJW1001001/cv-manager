@@ -1,3 +1,5 @@
+"""Pydantic models for the ``/api/ats`` (Resume Generator) endpoints."""
+
 from datetime import datetime
 from typing import Any
 
@@ -19,6 +21,8 @@ class DocumentPreviewRequest(BaseModel):
 
 
 class GenerateRequest(BaseModel):
+    """Start a generation. ``discard_draft_id`` is replaced only after success."""
+
     job_description: str = Field(min_length=1)
     admissibility_percent: int = Field(default=30, ge=0, le=100)
     discard_draft_id: int | None = None
@@ -37,6 +41,8 @@ class DraftMessage(BaseModel):
 
 
 class DraftOut(BaseModel):
+    """A tailored resume draft with both representations and its chat history."""
+
     id: int
     job_description: str
     admissibility_percent: int
@@ -72,4 +78,6 @@ class PromptOut(BaseModel):
 
 
 class PromptsUpdate(BaseModel):
+    """Map of prompt key to new text; ``None`` resets that prompt to its default."""
+
     prompts: dict[str, str | None]

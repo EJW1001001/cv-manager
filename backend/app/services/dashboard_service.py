@@ -1,9 +1,22 @@
+"""Dashboard aggregates, computed in Python from the full application list.
+
+The dataset is one person's job search (tens to hundreds of rows), so loading every row
+is simpler than per-KPI SQL and keeps PostgreSQL/SQLite behaviour identical.
+"""
+
 from collections import Counter
+from typing import Any
 
 from Database.queries import GET_ALL_APPLICATIONS
 
 
-def get_dashboard_overview(db):
+def get_dashboard_overview(db) -> dict[str, Any]:
+    """Return the payload for ``DashboardOverview``.
+
+    Applications without ``date_sent`` are excluded from the per-month chart only. The
+    average response time uses applications that have both ``date_sent`` and
+    ``date_closed``.
+    """
     applications = db.fetch_all(GET_ALL_APPLICATIONS)
 
     months = {}
@@ -59,7 +72,7 @@ def get_dashboard_overview(db):
     }
 
 
-def _opportunity(app):
+def _opportunity(app: dict[str, Any]) -> dict[str, Any]:
     return {
         "company": app.get("company") or "Unknown",
         "ats_score": app.get("ats_score") or 0,
@@ -67,14 +80,15 @@ def _opportunity(app):
     }
 
 
-def _average(applications, field):
+def _average(applications: list[dict[str, Any]], field: str) -> float:
+    """Mean of non-NULL values, rounded to one decimal; ``0.0`` when there are none."""
     values = [app.get(field) for app in applications if app.get(field) is not None]
     if not values:
         return 0.0
     return round(sum(values) / len(values), 1)
 
 
-def _average_response_days(applications):
+def _average_response_days(applications: list[dict[str, Any]]) -> float:
     values = []
     for app in applications:
         date_sent = app.get("date_sent")

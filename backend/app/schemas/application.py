@@ -1,9 +1,16 @@
+"""Pydantic models for the ``/api/applications`` endpoints."""
+
 from datetime import date
 
 from pydantic import BaseModel
 
+# Shared by the Add Application assistant and the inbox agent (and offered to the LLM).
+APPLICATION_STATUSES = ["In Progress", "Interview", "Accepted", "Rejected", "Pending"]
+
 
 class ApplicationOut(BaseModel):
+    """A tracked application, joined with its linked resume file (if any)."""
+
     id: int
     company: str
     job: str
@@ -28,6 +35,8 @@ class ApplicationOut(BaseModel):
 
 
 class ApplicationUpdate(BaseModel):
+    """Full replacement of an application's editable fields (``PUT``)."""
+
     company: str
     job: str
     status: str
@@ -48,6 +57,8 @@ class ApplicationUpdate(BaseModel):
 
 
 class ApplicationCreate(BaseModel):
+    """Fields accepted when creating an application; ``date_sent`` is set to today."""
+
     company: str
     job: str
     status: str = "In Progress"
@@ -62,6 +73,8 @@ class ApplicationCreate(BaseModel):
 
 
 class ApplicationDraftOut(BaseModel):
+    """Form pre-fill returned by the Add Application assistant (not saved yet)."""
+
     company: str
     job_title: str
     job_description: str
@@ -77,6 +90,8 @@ class ApplicationDraftOut(BaseModel):
 
 
 class ResumeAttached(BaseModel):
+    """Result of uploading a resume file to an existing application."""
+
     resume_id: int
     resume_filename: str
     resume_filepath: str

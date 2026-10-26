@@ -1,3 +1,5 @@
+"""Pydantic models for the ``/api/inbox`` endpoints."""
+
 from datetime import date, datetime
 
 from pydantic import BaseModel

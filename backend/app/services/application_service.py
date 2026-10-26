@@ -1,19 +1,28 @@
+"""Application tracker CRUD and resume-file storage.
+
+Uploaded resumes are written to ``storage/resumes/`` (git-ignored) and referenced from
+the ``resumes`` table by path; the ``file_data`` BYTEA column is legacy and left empty.
+"""
+
 from datetime import date, datetime
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 from Database.queries import (
     COUNT_RESUME_REFERENCES,
+    DELETE_APPLICATION,
     DELETE_RESUME,
     GET_ALL_APPLICATIONS,
     GET_APPLICATION,
     GET_RESUME,
     INSERT_APPLICATION,
+    INSERT_RESUME,
     UPDATE_APPLICATION,
     UPDATE_APPLICATION_RESUME,
-    DELETE_APPLICATION,
-    INSERT_RESUME,
 )
+
+from ..schemas.application import ApplicationCreate, ApplicationUpdate
 
 RESUME_UPLOAD_DIR = Path("storage/resumes")
 
@@ -27,18 +36,21 @@ TEXT_FIELDS_WITH_LEGACY_NULLS = (
 )
 
 
-def _normalize(application):
+def _normalize(application: dict[str, Any]) -> dict[str, Any]:
+    """Replace NULLs in text columns (rows from older schema versions) with ``""``."""
     for field in TEXT_FIELDS_WITH_LEGACY_NULLS:
         if application.get(field) is None:
             application[field] = ""
     return application
 
 
-def list_applications(db):
+def list_applications(db) -> list[dict[str, Any]]:
+    """Return all applications with their resume file info, newest first."""
     return [_normalize(app) for app in db.fetch_all(GET_ALL_APPLICATIONS)]
 
 
-def get_application(db, application_id):
+def get_application(db, application_id: int) -> dict[str, Any] | None:
+    """Return one application with ``resume_*`` fields, or ``None``."""
     application = db.fetch_one(GET_APPLICATION, (application_id,))
     if not application:
         return None
@@ -53,7 +65,8 @@ def get_application(db, application_id):
     return _normalize(application)
 
 
-def update_application(db, application_id, payload):
+def update_application(db, application_id: int, payload: ApplicationUpdate) -> dict[str, Any] | None:
+    """Overwrite all editable fields; returns the updated row or ``None`` if missing."""
     db.execute(
         UPDATE_APPLICATION,
         (
@@ -80,7 +93,8 @@ def update_application(db, application_id, payload):
     return get_application(db, application_id)
 
 
-def delete_application(db, application_id):
+def delete_application(db, application_id: int) -> bool:
+    """Delete an application (and its now-unused resume). ``False`` if it did not exist."""
     application = db.fetch_one(GET_APPLICATION, (application_id,))
     if not application:
         return False
@@ -93,7 +107,7 @@ def delete_application(db, application_id):
     return True
 
 
-def _delete_resume_if_unused(db, resume_id):
+def _delete_resume_if_unused(db, resume_id: int) -> None:
     # Resumes can be shared by several applications/drafts; only remove orphans.
     references = db.fetch_one(COUNT_RESUME_REFERENCES, (resume_id, resume_id))
     if references and references["total"]:
@@ -110,7 +124,14 @@ def _delete_resume_if_unused(db, resume_id):
             path.unlink(missing_ok=True)
 
 
-def create_application(db, payload, filename=None, file_bytes=None, file_type=None):
+def create_application(
+    db,
+    payload: ApplicationCreate,
+    filename: str | None = None,
+    file_bytes: bytes | None = None,
+    file_type: str | None = None,
+) -> dict[str, Any]:
+    """Insert an application dated today, optionally storing and linking a resume file."""
     resume_id = None
     if file_bytes is not None:
         destination = _store_resume_file(filename, file_bytes)
@@ -140,17 +161,25 @@ def create_application(db, payload, filename=None, file_bytes=None, file_type=No
     return get_application(db, created["id"])
 
 
-def _store_resume_file(filename, file_bytes):
-    # Many CVs share the same display name (e.g. "Emmanuel Valenciano CV.pdf"), so the file on
-    # disk gets a unique prefix; the original name is kept in the DB for downloads.
+def _store_resume_file(filename: str | None, file_bytes: bytes) -> Path:
+    """Write an uploaded resume under ``storage/resumes`` and return its path.
+
+    Many CVs share the same display name (e.g. "Jane Doe CV.pdf"), so the file on disk
+    gets a unique prefix; the original name is kept in the DB for downloads. Only the
+    base name is used, which also blocks ``../`` path traversal in the upload name.
+    """
     RESUME_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d%H%M%S")
-    destination = RESUME_UPLOAD_DIR / f"{stamp}_{uuid4().hex[:8]}_{Path(filename).name}"
+    safe_name = Path(filename or "resume").name or "resume"
+    destination = RESUME_UPLOAD_DIR / f"{stamp}_{uuid4().hex[:8]}_{safe_name}"
     destination.write_bytes(file_bytes)
     return destination
 
 
-def attach_resume(db, application_id, filename, file_bytes, file_type):
+def attach_resume(
+    db, application_id: int, filename: str | None, file_bytes: bytes, file_type: str
+) -> dict[str, Any]:
+    """Store a resume file and link it to an existing application."""
     destination = _store_resume_file(filename, file_bytes)
 
     resume = db.execute_returning(
