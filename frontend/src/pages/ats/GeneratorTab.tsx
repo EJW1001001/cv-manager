@@ -14,11 +14,11 @@ import {
   useSendChat,
 } from '../../api/ats'
 import { ApiError } from '../../api/client'
+import { resumePdfFilename, useProfile } from '../../api/profile'
 import { usePersistentState } from '../../utils/usePersistentState'
 import ChatPanel from './ChatPanel'
 import ScoreBadge from './ScoreBadge'
 
-const RESUME_PDF_FILENAME = 'Emmanuel Valenciano CV.pdf'
 
 function admissibilityHint(value: number): string {
   if (value <= 0) return '0%: only technologies literally present in your Knowledge Base.'
@@ -45,6 +45,8 @@ function useElapsedSeconds(startedAt: number | null | undefined): number | null 
 
 export default function GeneratorTab() {
   const navigate = useNavigate()
+  const { data: profile } = useProfile()
+  const pdfFilename = resumePdfFilename(profile)
   const queryClient = useQueryClient()
 
   // Persisted so the draft, its chat and any running generation survive switching sections.
@@ -205,7 +207,7 @@ export default function GeneratorTab() {
     if (!draft) return
     const response = await fetch(draftPdfUrl(draft.id))
     const blob = await response.blob()
-    const file = new File([blob], RESUME_PDF_FILENAME, { type: 'application/pdf' })
+    const file = new File([blob], pdfFilename, { type: 'application/pdf' })
     navigate('/applications/new', {
       state: { resumeJson: draft.resume_json, jobDescription: draft.job_description, cvFile: file },
     })
@@ -324,7 +326,7 @@ export default function GeneratorTab() {
             </button>
             <a
               href={draft ? draftPdfUrl(draft.id) : undefined}
-              download={draft ? RESUME_PDF_FILENAME : undefined}
+              download={draft ? pdfFilename : undefined}
               aria-disabled={!resultsReady}
               className={`flex items-center gap-1.5 rounded-full bg-bg-main px-3 py-2 text-xs font-bold text-text-primary hover:bg-hover hover:text-btn-primary ${!resultsReady ? 'pointer-events-none opacity-40' : ''}`}
             >

@@ -22,3 +22,14 @@ export function fetchProfile() {
 export function useProfile() {
   return useQuery({ queryKey: ['profile'], queryFn: fetchProfile })
 }
+
+/**
+ * File name for a downloaded resume PDF: `"<full name> CV.pdf"` from the profile, or
+ * `"Resume.pdf"` while the profile is loading or has no name. Mirrors the backend's
+ * `resume_pdf_filename()` so both download paths agree.
+ */
+export function resumePdfFilename(profile: ProfileData | undefined): string {
+  const info = profile?.personal_information as { full_name?: unknown } | undefined
+  const name = typeof info?.full_name === 'string' ? info.full_name.trim() : ''
+  return name ? `${name} CV.pdf` : 'Resume.pdf'
+}
