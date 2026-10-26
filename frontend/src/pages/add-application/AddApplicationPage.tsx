@@ -149,14 +149,8 @@ export default function AddApplicationPage() {
   }
 
   function analyzeErrorMessage() {
-    const message = (analyzeMutation.error as Error).message
-    try {
-      const parsed = JSON.parse(message) as { detail?: unknown }
-      if (typeof parsed.detail === 'string') return parsed.detail
-    } catch {
-      // Not JSON: show the raw message.
-    }
-    return message
+    // ApiError already carries FastAPI's `detail` text.
+    return (analyzeMutation.error as Error).message
   }
 
   function handleSave() {

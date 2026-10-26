@@ -63,6 +63,7 @@ function readStoredLang(): SpeechLang {
   }
 }
 
+/** Dictation language (`es-CR` or `en-US`), remembered in `localStorage`. */
 export function useSpeechLang() {
   const [lang, setLangState] = useState<SpeechLang>(readStoredLang)
 
@@ -78,6 +79,7 @@ export function useSpeechLang() {
   return { lang, setLang }
 }
 
+/** User-facing message for a Web Speech API error code; `null` for user aborts. */
 function errorMessage(code: string): string | null {
   switch (code) {
     case 'aborted':
@@ -104,6 +106,16 @@ interface UseSpeechToTextOptions {
   onFinal: (transcript: string) => void
 }
 
+/**
+ * Browser speech-to-text (Web Speech API) for the resume chat box.
+ *
+ * Final transcript chunks are delivered through `onFinal`; the in-progress phrase is
+ * exposed as `interim` for live display. `supported` is `false` in browsers without the
+ * API (e.g. Firefox), in which case the UI should hide the microphone button.
+ *
+ * @returns `supported`, `listening`, `interim`, `error` and `start` / `stop` /
+ *   `cancel` / `toggle` controls. The recognizer is aborted on unmount.
+ */
 export function useSpeechToText({ lang, onFinal }: UseSpeechToTextOptions) {
   const supported = RecognizerCtor !== undefined
   const [listening, setListening] = useState(false)

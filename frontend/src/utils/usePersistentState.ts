@@ -11,7 +11,17 @@ function read<T>(key: string, initial: T): T {
   }
 }
 
-// useState that survives route changes and page reloads by mirroring the value to localStorage.
+/**
+ * `useState` that survives route changes and page reloads by mirroring the value to
+ * `localStorage` (keys are prefixed with `cv-manager.`).
+ *
+ * Used so a running resume generation and its draft are not lost when the user switches
+ * sections. If storage is unavailable it silently degrades to plain in-memory state.
+ *
+ * @param key - Storage key (without prefix); must be unique per piece of state.
+ * @param initial - Value used when nothing (or invalid JSON) is stored.
+ * @returns A `[value, setValue]` tuple, like `useState`.
+ */
 export function usePersistentState<T>(key: string, initial: T) {
   const [value, setValue] = useState<T>(() => read(key, initial))
 

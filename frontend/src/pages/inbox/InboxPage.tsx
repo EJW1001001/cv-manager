@@ -44,15 +44,9 @@ const CATEGORY_META: Record<EmailCategory, { label: string; color: string }> = {
 
 const NEW_APPLICATION = 'new'
 
+// ApiError already carries FastAPI's `detail` text.
 function errorMessage(error: unknown) {
-  const message = error instanceof Error ? error.message : String(error)
-  try {
-    const parsed = JSON.parse(message) as { detail?: unknown }
-    if (typeof parsed.detail === 'string') return parsed.detail
-  } catch {
-    // Not JSON: show the raw message.
-  }
-  return message
+  return error instanceof Error ? error.message : String(error)
 }
 
 function formatDate(value: string | null) {

@@ -4,6 +4,15 @@ import { useDocuments, useSaveDocuments } from '../../api/ats'
 
 const SAVE_DEBOUNCE_MS = 800
 
+/**
+ * State for the Documents tab: both knowledge-base documents with debounced autosave.
+ *
+ * Edits update local state immediately and are saved 800 ms after the last keystroke.
+ * The latest values are also kept in refs (`baseDocRef` / `charsDocRef`) so the debounced
+ * save, and callers such as the PDF preview, always read the newest text.
+ *
+ * @returns Current texts, setters, loading/saving flags and the refs.
+ */
 export function useDocumentsEditor() {
   const { data, isLoading } = useDocuments()
   const saveMutation = useSaveDocuments()
