@@ -1,11 +1,18 @@
+"""Dataclass mirrors of the main tables.
+
+Not used by the running app (services work with plain dict rows); kept as readable
+documentation of the schema. ``Database/database.py`` is the source of truth.
+"""
+
 from dataclasses import dataclass
 from datetime import date
 
 
 @dataclass
 class Resume:
+    """A stored resume file (``resumes`` table)."""
 
-    id: int = None
+    id: int | None = None
 
     filename: str = ""
 
@@ -14,8 +21,9 @@ class Resume:
 
 @dataclass
 class Application:
+    """A tracked job application (``applications`` table)."""
 
-    id: int = None
+    id: int | None = None
 
     company: str = ""
 
@@ -23,11 +31,11 @@ class Application:
 
     status: str = "In Progress"
 
-    date_sent: date = None
+    date_sent: date | None = None
 
-    date_closed: date = None
+    date_closed: date | None = None
 
-    resume_id: int = None
+    resume_id: int | None = None
 
     job_description: str = ""
 
@@ -35,7 +43,7 @@ class Application:
 
     skills_missing: str = ""
 
-    ats_score: int = None
+    ats_score: int | None = None
 
     keyword_match: int = 0
 
@@ -43,7 +51,7 @@ class Application:
 
     interview: bool = False
 
-    interview_date = None
+    interview_date: date | None = None
 
     interview_description: str = ""
 

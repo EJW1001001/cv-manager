@@ -1,48 +1,125 @@
-import os
+"""Database access layer: one shared connection to PostgreSQL, or SQLite as a fallback.
+
+The rest of the app writes PostgreSQL-flavoured SQL (``%s`` placeholders, ``NOW()``,
+``NULLS LAST``, ``Jsonb`` parameters). When PostgreSQL is unreachable the class
+transparently switches to a local SQLite file and rewrites those constructs on the
+fly, so the app works with zero setup on a fresh machine.
+
+Connection settings come from explicit constructor arguments first, then the
+``DB_HOST``/``DB_PORT``/``DB_NAME``/``DB_USER``/``DB_PASSWORD`` environment variables
+(``.env`` is loaded automatically), then local defaults. The SQLite file location can
+be overridden with ``CV_MANAGER_SQLITE_PATH``.
+"""
+
 import json
+import logging
+import os
 import sqlite3
 import threading
+from datetime import date, datetime
+from typing import Any
 
 import psycopg
 from dotenv import load_dotenv
 from psycopg.rows import dict_row
 
+logger = logging.getLogger("uvicorn.error")
+
+DEFAULT_SQLITE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "cv_manager.sqlite3")
+
+Params = tuple | list | None
+
+# SQLite has no date types, so these columns come back as text and are decoded.
+# Only these: decoding every column would turn a note such as "2026-10-01" into a date.
+TEMPORAL_COLUMNS = frozenset(
+    {"date_sent", "date_closed", "interview_date", "received_at", "created_at", "updated_at"}
+)
+
 
 class Database:
+    """Thin wrapper around a PostgreSQL or SQLite connection with a uniform dict-row API.
+
+    Rows are always returned as ``dict`` objects. On SQLite, ISO date / timestamp
+    strings are converted back to ``date`` / ``datetime`` so services behave the same
+    on both engines.
+
+    Attributes:
+        use_sqlite: ``True`` when the PostgreSQL connection failed and SQLite is in use.
+        connection: The underlying ``psycopg`` or ``sqlite3`` connection.
+    """
 
     def __init__(
         self,
-        host="localhost",
-        port=5432,
-        database="resume_manager",
-        user="postgres",
-        password="REMOVED_USE_DB_PASSWORD_ENV_VAR"
-    ):
+        host: str | None = None,
+        port: int | None = None,
+        database: str | None = None,
+        user: str | None = None,
+        password: str | None = None,
+        sqlite_path: str | None = None,
+    ) -> None:
+        """Connect to PostgreSQL, falling back to SQLite, and create/migrate the schema.
 
+        Args:
+            host: PostgreSQL host. Defaults to ``DB_HOST`` or ``localhost``.
+            port: PostgreSQL port. Defaults to ``DB_PORT`` or ``5432``.
+            database: Database name. Defaults to ``DB_NAME`` or ``resume_manager``.
+            user: Database user. Defaults to ``DB_USER`` or ``postgres``.
+            password: Database password. Defaults to ``DB_PASSWORD`` (no default value).
+            sqlite_path: SQLite fallback file. Defaults to ``CV_MANAGER_SQLITE_PATH`` or
+                ``cv_manager.sqlite3`` at the repository root.
+        """
         load_dotenv()
         self._sqlite_lock = threading.RLock()
         self.use_sqlite = False
 
         try:
             self.connection = psycopg.connect(
-                host=os.getenv("DB_HOST", host),
-                port=int(os.getenv("DB_PORT", port)),
-                dbname=os.getenv("DB_NAME", database),
-                user=os.getenv("DB_USER", user),
-                password=os.getenv("DB_PASSWORD", password),
+                host=host or os.getenv("DB_HOST", "localhost"),
+                port=int(port or os.getenv("DB_PORT", "5432")),
+                dbname=database or os.getenv("DB_NAME", "resume_manager"),
+                user=user or os.getenv("DB_USER", "postgres"),
+                password=password if password is not None else os.getenv("DB_PASSWORD"),
                 row_factory=dict_row,
                 connect_timeout=2,
             )
-        except Exception:
+        except (psycopg.Error, OSError, ValueError) as error:
             self.use_sqlite = True
-            sqlite_path = os.path.join(os.path.dirname(__file__), "..", "cv_manager.sqlite3")
+            sqlite_path = sqlite_path or os.getenv("CV_MANAGER_SQLITE_PATH") or DEFAULT_SQLITE_PATH
+            # Not silent: if Postgres was expected, "my data disappeared" starts here.
+            logger.warning("PostgreSQL unavailable (%s); using SQLite at %s", error, sqlite_path)
             self.connection = sqlite3.connect(sqlite_path, check_same_thread=False)
             self.connection.row_factory = sqlite3.Row
             self.connection.execute("PRAGMA foreign_keys = ON")
 
         self.ensure_schema()
 
-    def execute(self, sql, params=None):
+    def _pg_run(self, sql: str, params: Params, fetch: str | None, commit: bool) -> Any:
+        """Run one statement on PostgreSQL, rolling back on error.
+
+        Without the rollback a single failed statement leaves the shared connection in
+        "current transaction is aborted" state and every later request fails too.
+        """
+        try:
+            with self.connection.cursor() as cur:
+                cur.execute(sql, params)
+                result = None
+                if fetch == "one":
+                    result = cur.fetchone()
+                elif fetch == "all":
+                    result = cur.fetchall()
+                if commit:
+                    self.connection.commit()
+                return result
+        except Exception:
+            self.connection.rollback()
+            raise
+
+    def execute(self, sql: str, params: Params = None) -> int | None:
+        """Execute a write statement and commit it.
+
+        Returns:
+            The affected row count on SQLite, ``None`` on PostgreSQL.
+        """
         if self.use_sqlite:
             with self._sqlite_lock:
                 sql = self._sqlite_compatible_sql(sql)
@@ -52,27 +129,23 @@ class Database:
                         return conn.execute(sql).rowcount
                     return conn.execute(sql, params).rowcount
 
-        with self.connection.cursor() as cur:
-            cur.execute(sql, params)
-            self.connection.commit()
+        self._pg_run(sql, params, fetch=None, commit=True)
+        return None
 
-    def execute_returning(self, sql, params=None):
+    def execute_returning(self, sql: str, params: Params = None) -> dict | None:
+        """Execute a write statement with a ``RETURNING`` clause and return the first row."""
         if self.use_sqlite:
             with self._sqlite_lock:
                 sql = self._sqlite_compatible_sql(sql)
                 params = self._sqlite_params(params)
-                cursor = self.connection.execute(sql, params or ())
-                result = cursor.fetchone()
-                self.connection.commit()
+                with self.connection as conn:
+                    result = conn.execute(sql, params or ()).fetchone()
                 return self._normalize_row(result) if result is not None else None
 
-        with self.connection.cursor() as cur:
-            cur.execute(sql, params)
-            result = cur.fetchone()
-            self.connection.commit()
-            return result
+        return self._pg_run(sql, params, fetch="one", commit=True)
 
-    def fetch_one(self, sql, params=None):
+    def fetch_one(self, sql: str, params: Params = None) -> dict | None:
+        """Run a query and return the first row, or ``None`` when there are no rows."""
         if self.use_sqlite:
             with self._sqlite_lock:
                 sql = self._sqlite_compatible_sql(sql)
@@ -80,11 +153,10 @@ class Database:
                 row = self.connection.execute(sql, params or ()).fetchone()
                 return self._normalize_row(row) if row is not None else None
 
-        with self.connection.cursor() as cur:
-            cur.execute(sql, params)
-            return cur.fetchone()
+        return self._pg_run(sql, params, fetch="one", commit=False)
 
-    def fetch_all(self, sql, params=None):
+    def fetch_all(self, sql: str, params: Params = None) -> list[dict]:
+        """Run a query and return every row."""
         if self.use_sqlite:
             with self._sqlite_lock:
                 sql = self._sqlite_compatible_sql(sql)
@@ -92,18 +164,22 @@ class Database:
                 rows = self.connection.execute(sql, params or ()).fetchall()
                 return [self._normalize_row(row) for row in rows]
 
-        with self.connection.cursor() as cur:
-            cur.execute(sql, params)
-            return cur.fetchall()
+        return self._pg_run(sql, params, fetch="all", commit=False)
 
-    def close(self):
+    def close(self) -> None:
+        """Close the underlying connection."""
         if self.use_sqlite:
             with self._sqlite_lock:
                 self.connection.close()
             return
         self.connection.close()
 
-    def ensure_schema(self):
+    def ensure_schema(self) -> None:
+        """Create missing tables and add columns introduced after the first release.
+
+        This is the project's lightweight migration mechanism: every statement is
+        idempotent (``IF NOT EXISTS`` / column checks), so it runs on every start-up.
+        """
         if self.use_sqlite:
             self._ensure_sqlite_schema()
             return
@@ -221,7 +297,8 @@ class Database:
             )
         """)
 
-    def _ensure_sqlite_schema(self):
+    def _ensure_sqlite_schema(self) -> None:
+        """SQLite version of :meth:`ensure_schema` (no ``ADD COLUMN IF NOT EXISTS`` there)."""
         self.connection.execute("""
             CREATE TABLE IF NOT EXISTS resumes (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -322,45 +399,53 @@ class Database:
 
         self.connection.commit()
 
-    def _ensure_column(self, table_name, column_name, column_sql):
+    def _ensure_column(self, table_name: str, column_name: str, column_sql: str) -> None:
+        """Add ``column_name`` to ``table_name`` on SQLite if it does not exist yet.
+
+        Only called with hard-coded identifiers, so the f-string SQL is safe.
+        """
         columns = [row[1] for row in self.connection.execute(f'PRAGMA table_info({table_name})').fetchall()]
         if column_name not in columns:
             self.connection.execute(f'ALTER TABLE {table_name} ADD COLUMN {column_name} {column_sql}')
 
-    def _normalize_row(self, row):
+    def _normalize_row(self, row: Any) -> Any:
+        """Convert a ``sqlite3.Row`` to a dict, decoding date columns (see ``TEMPORAL_COLUMNS``)."""
         if row is None:
             return None
         if isinstance(row, sqlite3.Row):
             row = dict(row)
         if not isinstance(row, dict):
             return row
+        return {
+            key: self._normalize_value(value) if key in TEMPORAL_COLUMNS else value
+            for key, value in row.items()
+        }
 
-        normalized = {}
-        for key, value in row.items():
-            normalized[key] = self._normalize_value(value)
-        return normalized
+    @staticmethod
+    def _normalize_value(value: Any) -> Any:
+        """Turn ``YYYY-MM-DD`` into ``date`` and ``YYYY-MM-DD HH:MM:SS`` into ``datetime``.
 
-    def _normalize_value(self, value):
-        if value is None:
-            return None
-        if isinstance(value, str):
-            stripped = value.strip()
-            if not stripped:
-                return value
+        SQLite has no date type, so dates come back as text. Any other string is
+        returned unchanged (including strings that merely look like dates but are invalid).
+        """
+        if not isinstance(value, str):
+            return value
+        stripped = value.strip()
+        if len(stripped) == 10 and stripped[4] == "-" and stripped[7] == "-":
             try:
-                from datetime import date, datetime
-                if len(stripped) == 10 and stripped[4] == '-' and stripped[7] == '-':
-                    return date.fromisoformat(stripped)
-                if ' ' in stripped and 'T' not in stripped:
-                    try:
-                        return datetime.strptime(stripped, '%Y-%m-%d %H:%M:%S')
-                    except ValueError:
-                        pass
-            except Exception:
-                pass
+                return date.fromisoformat(stripped)
+            except ValueError:
+                return value
+        if len(stripped) == 19 and stripped[10] == " ":
+            try:
+                return datetime.strptime(stripped, "%Y-%m-%d %H:%M:%S")
+            except ValueError:
+                return value
         return value
 
-    def _sqlite_compatible_sql(self, sql):
+    @staticmethod
+    def _sqlite_compatible_sql(sql: str) -> str:
+        """Rewrite the PostgreSQL-only constructs used by ``Database.queries`` for SQLite."""
         if sql is None:
             return sql
         return (
@@ -371,7 +456,8 @@ class Database:
         )
 
     @staticmethod
-    def _sqlite_params(params):
+    def _sqlite_params(params: Params) -> tuple | None:
+        """Serialise psycopg ``Json``/``Jsonb`` wrappers to JSON text for SQLite."""
         if params is None:
             return None
         converted = []

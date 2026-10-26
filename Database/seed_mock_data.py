@@ -107,12 +107,14 @@ RESUME_FILES = [
 ]
 
 
-def random_date_sent(today):
+def random_date_sent(today: date) -> date:
+    """A random date within the last ~6 months."""
     days_back = random.randint(0, 180)
     return today - timedelta(days=days_back)
 
 
-def build_application(today, resume_ids):
+def build_application(today: date, resume_ids: list[int]) -> tuple:
+    """Build one random-but-consistent application row (closed dates only for final statuses)."""
     status = random.choices(STATUSES, weights=STATUS_WEIGHTS, k=1)[0]
     date_sent = random_date_sent(today)
 
@@ -153,7 +155,11 @@ def build_application(today, resume_ids):
     )
 
 
-def seed(db, count, reset):
+def seed(db: Database, count: int, reset: bool) -> None:
+    """Insert ``count`` mock applications plus three mock resume records.
+
+    ``--reset`` deletes ALL applications and resumes first, including real ones.
+    """
     if reset:
         db.execute(DELETE_ALL_APPLICATIONS)
         db.execute(DELETE_ALL_RESUMES)
@@ -174,7 +180,8 @@ def seed(db, count, reset):
     print(f"Inserted {count} mock applications and {len(resume_ids)} mock resumes.")
 
 
-def main():
+def main() -> None:
+    """CLI entry point."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--count", type=int, default=40, help="Number of mock applications to create")
     parser.add_argument("--reset", action="store_true", help="Delete existing applications/resumes first")

@@ -1,3 +1,9 @@
+"""All SQL used by the services, written in PostgreSQL syntax.
+
+Placeholders are ``%s``; ``Database`` rewrites them (and ``NOW()`` / ``NULLS LAST``) when
+running on the SQLite fallback, so new queries must stick to that common subset.
+"""
+
 INSERT_APPLICATION = """
 
 INSERT INTO applications(
@@ -194,56 +200,8 @@ WHERE id=%s
 """
 
 
-GET_TOP_ATS = """
-
-SELECT *
-
-FROM applications
-
-ORDER BY ats_score DESC
-
-LIMIT 10
-
-"""
 
 
-GET_COMPANIES = """
-
-SELECT
-
-company,
-
-COUNT(*) AS total
-
-FROM applications
-
-GROUP BY company
-
-ORDER BY total DESC
-
-"""
-
-
-GET_AVERAGE_ATS = """
-
-SELECT AVG(ats_score)
-
-FROM applications
-
-"""
-
-
-GET_INTERVIEWS = """
-
-SELECT *
-
-FROM applications
-
-WHERE interview = TRUE
-
-ORDER BY interview_date
-
-"""
 
 
 INSERT_RESUME_DRAFT = """
