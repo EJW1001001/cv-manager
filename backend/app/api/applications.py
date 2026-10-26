@@ -26,13 +26,13 @@ def analyze_application(
     job_url: str = Form(""),
     file: UploadFile | None = File(None),
 ):
-    cv_filename, cv_bytes = None, None
-    if file is not None and file.filename:
-        cv_filename, cv_bytes = file.filename, file.file.read()
     """Pre-fill the Add Application form from a posting (and optional CV) with DeepSeek.
 
     Nothing is saved. 400 for bad input, 502 when DeepSeek fails.
     """
+    cv_filename, cv_bytes = None, None
+    if file is not None and file.filename:
+        cv_filename, cv_bytes = file.filename, file.file.read()
     try:
         return application_assistant.analyze(job_description, job_url, cv_filename, cv_bytes)
     except application_assistant.AssistantInputError as error:

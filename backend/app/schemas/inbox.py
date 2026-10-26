@@ -6,12 +6,16 @@ from pydantic import BaseModel
 
 
 class InboxStatusOut(BaseModel):
+    """Whether Gmail credentials are configured; the password is never returned."""
+
     configured: bool
     address: str
     lookback_days: int
 
 
 class SyncResultOut(BaseModel):
+    """Counters from one sync: emails scanned, sent to the LLM, new suggestions, and non-job emails ignored."""
+
     scanned: int
     analyzed: int
     new_suggestions: int
@@ -19,12 +23,16 @@ class SyncResultOut(BaseModel):
 
 
 class SyncJobStatusOut(BaseModel):
+    """Polling state of an inbox sync job; ``result`` is set once it finishes."""
+
     status: str
     result: SyncResultOut | None = None
     error: str | None = None
 
 
 class EmailSuggestionOut(BaseModel):
+    """An LLM suggestion derived from one email, with the matched application if any."""
+
     id: int
     from_address: str
     subject: str
@@ -44,10 +52,14 @@ class EmailSuggestionOut(BaseModel):
 
 
 class AcceptSuggestionRequest(BaseModel):
+    """Apply a suggestion to an existing application or, with ``create_new``, to a new one."""
+
     application_id: int | None = None
     status: str | None = None
     create_new: bool = False
 
 
 class AcceptSuggestionOut(BaseModel):
+    """The application that was updated or created."""
+
     application_id: int

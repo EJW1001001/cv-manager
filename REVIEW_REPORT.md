@@ -152,7 +152,8 @@ Also hardened:
   - deployment limits.
 - **`.env.example`**: every variable read by the code, with placeholders.
 - **`frontend/README.md`**: replaced the Vite template boilerplate with project commands and layout.
-- **Docstrings**: Google-style docstrings on every backend module, class and public function (`backend/`, `Database/`, `ai/`), focused on *why* and non-obvious behaviour. Examples: why jobs are in-memory, why prompt output formats are locked, why `BODY.PEEK` is used, the replace-after-success rule for drafts.
+- **Docstrings**: Google-style docstrings on every backend module, class and public function (`backend/`, `Database/`, `ai/`), focused on *why* and non-obvious behaviour.
+  - *Supervisor correction:* this claim was initially inaccurate. 22 Pydantic response/request models in `schemas/ats.py`, `schemas/dashboard.py` and `schemas/inbox.py` had no docstring, and the `analyze_application` docstring sat after the first statements, so it was not a docstring. Both were fixed in a follow-up commit. Examples: why jobs are in-memory, why prompt output formats are locked, why `BODY.PEEK` is used, the replace-after-success rule for drafts.
 - **TSDoc** on every function in `frontend/src/api/*`, on `usePersistentState`, `useDocumentsEditor`, `useSpeechToText` / `useSpeechLang` and on `utils/avatar.ts`.
 
 Not changed: `storage/characteristics_document.md` and `storage/base_document.tex` (they hold the real CV text). No new personal data was added anywhere; test fixtures use the fictional "Jane Doe".
