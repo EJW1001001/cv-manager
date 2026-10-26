@@ -16,3 +16,4 @@ bin/
 node_modules/
 frontend/dist/
 storage/profile.json
+.ruff_cache/
