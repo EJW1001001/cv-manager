@@ -1,3 +1,11 @@
+"""Compile LaTeX to PDF with the Tectonic engine.
+
+Tectonic is a single self-contained binary that downloads the LaTeX packages it needs
+on first use, so no TeX Live installation is required. It is looked up on ``PATH`` first,
+then at ``bin/tectonic`` (or ``bin/tectonic.exe``) inside the repo; ``bin/`` is
+git-ignored, see the README for installation. Tests mock :func:`compile_latex`.
+"""
+
 import shutil
 import subprocess
 import tempfile
@@ -12,10 +20,15 @@ COMPILE_TIMEOUT = 90
 
 
 class LatexCompileError(Exception):
-    pass
+    """Compilation failed; the message holds the last lines of the compiler log."""
 
 
-def _tectonic_path():
+def _tectonic_path() -> str:
+    """Locate the Tectonic binary.
+
+    Raises:
+        LatexCompileError: Tectonic is not installed.
+    """
     system_path = shutil.which("tectonic")
     if system_path:
         return system_path
@@ -27,7 +40,16 @@ def _tectonic_path():
     )
 
 
-def compile_latex(source, output_pdf_path):
+def compile_latex(source: str, output_pdf_path: str) -> str:
+    """Compile ``source`` in a temporary directory and copy the PDF to ``output_pdf_path``.
+
+    Returns:
+        ``output_pdf_path``.
+
+    Raises:
+        LatexCompileError: Tectonic missing, compilation error or timeout. The message is
+            the log tail, which is what the LLM "fix" prompt receives.
+    """
     tectonic = _tectonic_path()
 
     with tempfile.TemporaryDirectory() as tmp_dir:
@@ -57,5 +79,6 @@ def compile_latex(source, output_pdf_path):
     return output_pdf_path
 
 
-def count_pdf_pages(pdf_path):
+def count_pdf_pages(pdf_path: str) -> int:
+    """Return the number of pages in a PDF (used to enforce the one-page resume)."""
     return len(PdfReader(pdf_path).pages)

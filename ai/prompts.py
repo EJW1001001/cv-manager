@@ -1,5 +1,17 @@
+"""System prompts for every LLM feature, with user overrides stored in ``storage/prompts.json``.
+
+Each prompt has two parts:
+
+* ``default`` - the editable instructions, shown in the Resume Generator's Prompts tab.
+  Saving a custom version writes it to ``storage/prompts.json``; resetting removes it.
+* ``output_format`` - the fixed contract the backend parses (JSON schema, the
+  ``---LATEX---`` separator...). It is always appended and cannot be edited, so a
+  custom prompt can never break parsing.
+"""
+
 import json
 from pathlib import Path
+from typing import Any
 
 PROMPTS_PATH = "storage/prompts.json"
 
@@ -234,7 +246,8 @@ PROMPT_DEFINITIONS = {
 }
 
 
-def _load_overrides(path=PROMPTS_PATH):
+def _load_overrides(path: str = PROMPTS_PATH) -> dict[str, str]:
+    """Return valid custom prompts; a missing or corrupt file means "no overrides"."""
     file_path = Path(path)
     if not file_path.exists():
         return {}
@@ -245,13 +258,14 @@ def _load_overrides(path=PROMPTS_PATH):
     return {key: value for key, value in data.items() if key in PROMPT_DEFINITIONS and isinstance(value, str)}
 
 
-def _save_overrides(overrides, path=PROMPTS_PATH):
+def _save_overrides(overrides: dict[str, str], path: str = PROMPTS_PATH) -> None:
     file_path = Path(path)
     file_path.parent.mkdir(parents=True, exist_ok=True)
     file_path.write_text(json.dumps(overrides, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
-def list_prompts():
+def list_prompts() -> list[dict[str, Any]]:
+    """Return every prompt with its current content, default and whether it is customised."""
     overrides = _load_overrides()
     return [
         {
@@ -268,7 +282,12 @@ def list_prompts():
     ]
 
 
-def save_prompts(updates):
+def save_prompts(updates: dict[str, str | None]) -> list[dict[str, Any]]:
+    """Save custom prompt texts. ``None`` or the default text resets a prompt.
+
+    Raises:
+        KeyError: An unknown prompt key was given (nothing is saved in that case).
+    """
     overrides = _load_overrides()
     for key, content in updates.items():
         if key not in PROMPT_DEFINITIONS:
@@ -281,7 +300,8 @@ def save_prompts(updates):
     return list_prompts()
 
 
-def render_system_prompt(key, **variables):
+def render_system_prompt(key: str, **variables: Any) -> str:
+    """Build the final system prompt: (custom or default) text + placeholders + output format."""
     definition = PROMPT_DEFINITIONS[key]
     text = _load_overrides().get(key, definition["default"])
     # Plain replace (not str.format) so LaTeX braces in the prompt are left alone.

@@ -1,4 +1,15 @@
+"""Read-only Gmail access over IMAP for the inbox agent.
+
+Uses an App Password (``GMAIL_ADDRESS`` / ``GMAIL_APP_PASSWORD``) instead of OAuth to
+keep setup simple for a single-user local app. The mailbox is opened read-only and
+bodies are fetched with ``BODY.PEEK``, so syncing never marks mail as read. A cheap
+keyword pre-filter keeps unrelated mail away from the LLM.
+"""
+
+import contextlib
 import email
+import email.errors
+import email.message
 import html
 import imaplib
 import os
@@ -30,10 +41,11 @@ JOB_KEYWORDS = [
 
 
 class GmailError(Exception):
-    pass
+    """Gmail is not configured, unreachable, or rejected the login."""
 
 
-def _credentials():
+def _credentials() -> tuple[str, str]:
+    """Return ``(address, app_password)``; ``.env`` is re-read so edits apply without restart."""
     load_dotenv(override=True)
     address = (os.getenv("GMAIL_ADDRESS") or "").strip()
     # Google shows app passwords as "abcd efgh ijkl mnop"; spaces are not part of it.
@@ -41,7 +53,8 @@ def _credentials():
     return address, password
 
 
-def lookback_days():
+def lookback_days() -> int:
+    """Days of mail to scan (``GMAIL_LOOKBACK_DAYS``, default 14, minimum 1)."""
     load_dotenv(override=True)
     try:
         return max(1, int(os.getenv("GMAIL_LOOKBACK_DAYS", DEFAULT_LOOKBACK_DAYS)))
@@ -49,28 +62,32 @@ def lookback_days():
         return DEFAULT_LOOKBACK_DAYS
 
 
-def status():
+def status() -> dict[str, object]:
+    """Report whether Gmail is configured. The password is never returned."""
     address, password = _credentials()
     return {"configured": bool(address and password), "address": address, "lookback_days": lookback_days()}
 
 
-def _decode(value):
+def _decode(value: str | None) -> str:
+    """Decode an RFC 2047 header (``=?utf-8?...?=``); fall back to the raw value."""
     if not value:
         return ""
     try:
         return str(make_header(decode_header(value)))
-    except Exception:
+    except (UnicodeDecodeError, LookupError, ValueError, email.errors.HeaderParseError):
         return value
 
 
-def _html_to_text(markup):
+def _html_to_text(markup: str) -> str:
+    """Very small HTML-to-text conversion (good enough for an LLM, no extra dependency)."""
     markup = re.sub(r"(?is)<(script|style).*?</\1>", " ", markup)
     markup = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</li>", "\n", markup)
     text = html.unescape(re.sub(r"<[^>]+>", " ", markup))
     return re.sub(r"[ \t\r\f\v]+", " ", re.sub(r"\n\s*\n+", "\n\n", text)).strip()
 
 
-def _body_text(message):
+def _body_text(message: email.message.Message) -> str:
+    """Return the best text body (plain preferred, HTML as fallback), truncated."""
     plain, rich = None, None
     for part in message.walk() if message.is_multipart() else [message]:
         if part.get_content_maintype() == "multipart" or part.get_filename():
@@ -78,11 +95,12 @@ def _body_text(message):
         content_type = part.get_content_type()
         if content_type not in ("text/plain", "text/html"):
             continue
+        payload = part.get_payload(decode=True) or b""
         try:
-            payload = part.get_payload(decode=True) or b""
             text = payload.decode(part.get_content_charset() or "utf-8", errors="replace")
-        except Exception:
-            continue
+        except LookupError:
+            # Unknown charset name in the email header.
+            text = payload.decode("utf-8", errors="replace")
         if content_type == "text/plain" and plain is None:
             plain = text
         elif content_type == "text/html" and rich is None:
@@ -91,7 +109,8 @@ def _body_text(message):
     return re.sub(r"\n{3,}", "\n\n", text).strip()[:BODY_CHAR_LIMIT]
 
 
-def _received_at(raw_date):
+def _received_at(raw_date: str | None) -> datetime | None:
+    """Parse a ``Date`` header into naive local time (how the DB stores it), or ``None``."""
     try:
         parsed = parsedate_to_datetime(raw_date)
     except (TypeError, ValueError):
@@ -101,17 +120,35 @@ def _received_at(raw_date):
     return parsed.replace(microsecond=0)
 
 
-def _looks_job_related(sender, subject, company_names):
+def _looks_job_related(sender: str, subject: str, company_names: list[str]) -> bool:
+    """Keyword / tracked-company pre-filter on sender + subject (case-insensitive)."""
     haystack = f"{sender} {subject}".lower()
     if any(keyword in haystack for keyword in JOB_KEYWORDS):
         return True
     return any(name in haystack for name in company_names)
 
 
-def fetch_job_emails(company_names, skip_message_ids, days=None, max_candidates=40):
+def fetch_job_emails(
+    company_names: list[str],
+    skip_message_ids: set[str],
+    days: int | None = None,
+    max_candidates: int = 40,
+) -> dict[str, object]:
     """Return recent INBOX emails that look job-related and were not processed yet.
 
     Opens the mailbox read-only and uses BODY.PEEK, so nothing is marked as read.
+
+    Args:
+        company_names: Tracked companies; an email mentioning one passes the pre-filter.
+        skip_message_ids: ``Message-ID`` values already stored as suggestions.
+        days: Lookback window; defaults to :func:`lookback_days`.
+        max_candidates: Cap on emails returned per sync (newest first).
+
+    Returns:
+        ``{"scanned": int, "emails": [{"message_id", "from", "subject", "received_at", "body"}]}``.
+
+    Raises:
+        GmailError: Not configured, unreachable, or login rejected.
     """
     address, password = _credentials()
     if not (address and password):
@@ -176,11 +213,11 @@ def fetch_job_emails(company_names, skip_message_ids, days=None, max_candidates=
             })
         return {"scanned": len(ids), "emails": emails}
     finally:
-        try:
+        # Logout failing after the fetch is harmless; the socket is closed anyway.
+        with contextlib.suppress(imaplib.IMAP4.error, OSError):
             connection.logout()
-        except Exception:
-            pass
 
 
-def format_received_at(value):
+def format_received_at(value: datetime | None) -> str | None:
+    """Format a parsed ``received_at`` for SQL (works for both PostgreSQL and SQLite)."""
     return value.strftime("%Y-%m-%d %H:%M:%S") if isinstance(value, datetime) else None

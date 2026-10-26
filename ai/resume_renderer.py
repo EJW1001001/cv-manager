@@ -1,4 +1,12 @@
+"""Output paths for generated resumes and the DOCX renderer.
+
+The PDF comes from LaTeX (see :mod:`ai.latex_compiler`); the DOCX is rendered here from
+the structured resume JSON with ``python-docx`` because many application portals only
+accept Word files.
+"""
+
 from pathlib import Path
+from typing import Any
 
 OUTPUT_DIR = "storage/generated_resumes"
 
@@ -7,7 +15,12 @@ def _ensure_output_dir():
     Path(OUTPUT_DIR).mkdir(parents=True, exist_ok=True)
 
 
-def output_paths(draft_id, timestamp):
+def output_paths(draft_id: int | str, timestamp: str) -> tuple[str, str]:
+    """Return ``(pdf_path, docx_path)`` for a draft under ``storage/generated_resumes``.
+
+    A timestamp is part of the name so each refinement gets new files and the browser
+    never shows a cached old PDF.
+    """
     _ensure_output_dir()
     base = f"{draft_id}_{timestamp}"
     return (
@@ -16,16 +29,32 @@ def output_paths(draft_id, timestamp):
     )
 
 
-def _text(value):
+def _text(value: Any) -> str:
     return value if isinstance(value, str) else str(value or "")
 
 
-def _docx_bullets(document, bullets):
+def _add_bold_paragraph(document: Any, text: str) -> None:
+    """Add a paragraph whose text is bold.
+
+    ``Paragraph`` has no ``bold`` property (setting one is silently ignored); bold is a
+    run-level attribute.
+    """
+    document.add_paragraph().add_run(text).bold = True
+
+
+def _docx_bullets(document: Any, bullets: list[Any] | None) -> None:
     for bullet in bullets or []:
         document.add_paragraph(_text(bullet), style="List Bullet")
 
 
-def render_docx(resume_json, output_path):
+def render_docx(resume_json: dict[str, Any], output_path: str) -> str:
+    """Render the structured resume JSON to a simple, ATS-friendly DOCX.
+
+    Missing or empty sections are skipped, so partial LLM output still renders.
+
+    Returns:
+        ``output_path``.
+    """
     from docx import Document
 
     _ensure_output_dir()
@@ -73,7 +102,7 @@ def render_docx(resume_json, output_path):
             dates = _text(entry.get("dates"))
             line = heading + (f" ({dates})" if dates else "")
             if line:
-                document.add_paragraph(line).bold = True
+                _add_bold_paragraph(document, line)
             _docx_bullets(document, entry.get("bullets"))
 
     projects = resume_json.get("projects") or []
@@ -83,7 +112,7 @@ def render_docx(resume_json, output_path):
             entry = entry or {}
             name = _text(entry.get("name"))
             if name:
-                document.add_paragraph(name).bold = True
+                _add_bold_paragraph(document, name)
             description = _text(entry.get("description"))
             if description:
                 document.add_paragraph(description)
