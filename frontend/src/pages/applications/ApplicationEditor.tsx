@@ -15,7 +15,6 @@ import {
 import type { Application, ApplicationUpdatePayload } from '../../types/application'
 import { APPLICATION_STATUSES } from '../../types/application'
 import { resumeDownloadUrl, useDeleteApplication, useUpdateApplication, useUploadResume } from '../../api/applications'
-import { scoreColor } from '../../theme/tokens'
 
 function toPayload(app: Application): ApplicationUpdatePayload {
   return {
@@ -123,22 +122,8 @@ export default function ApplicationEditor({ application, onDeleted }: Applicatio
   }
 
   return (
-    <div className="flex h-full flex-col rounded-2xl border border-border bg-card shadow-sm">
-      <div className="flex items-center justify-between gap-4 border-b border-border px-6 py-4">
-        <div className="min-w-0">
-          <div className="truncate text-lg font-extrabold">{application.company || 'Untitled'}</div>
-          <div className="truncate text-sm text-text-secondary">{application.job || 'No title'}</div>
-        </div>
-        <div
-          className="flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm font-bold text-white shadow-sm"
-          style={{ backgroundColor: scoreColor(application.ats_score ?? 0) }}
-        >
-          <Gauge size={14} strokeWidth={2.5} />
-          {application.ats_score ?? '—'}
-        </div>
-      </div>
-
-      <div className="flex-1 overflow-y-auto px-6 py-1">
+    <div className="flex flex-col">
+      <div className="px-6 py-1">
         <div className="border-b border-border py-4">
           <SectionHeader icon={Building2}>Details</SectionHeader>
           <div className="grid grid-cols-2 gap-3">

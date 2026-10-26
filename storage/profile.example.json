@@ -1,0 +1,63 @@
+{
+  "personal_information": {
+    "full_name": "",
+    "first_name": "",
+    "middle_name": "",
+    "last_name": "",
+    "second_last_name": "",
+    "preferred_name": "",
+    "citizenship": "",
+    "country": "",
+    "province": "",
+    "city": "",
+    "district": "",
+    "postal_code": "",
+    "address_line_1": "",
+    "address_line_2": "",
+    "timezone": "",
+    "preferred_language": "",
+    "phone": "",
+    "email": "",
+    "personal_email": "",
+    "linkedin_url": "",
+    "github_url": "",
+    "portfolio_url": ""
+  },
+  "education": {
+    "university": "",
+    "degree": "",
+    "graduation_date": "",
+    "gpa": ""
+  },
+  "languages": [
+    {
+      "language": "",
+      "level": ""
+    }
+  ],
+  "employment": {
+    "current_company": "",
+    "current_position": "",
+    "years_of_experience": 0,
+    "experience_summary": ""
+  },
+  "preferences": {
+    "desired_roles": [
+      ""
+    ],
+    "employment_type": [
+      ""
+    ],
+    "remote": false,
+    "hybrid": false,
+    "on_site": false,
+    "willing_to_travel": false,
+    "willing_to_relocate": false,
+    "available_start_date": ""
+  },
+  "salary": {
+    "currency": "",
+    "salary_expectancy_crc": "",
+    "salary_expectancy_usd": ""
+  }
+}

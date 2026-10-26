@@ -1,4 +1,5 @@
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 from psycopg.types.json import Jsonb
@@ -11,7 +12,7 @@ from Database.queries import (
     INSERT_RESUME_DRAFT,
     UPDATE_RESUME_DRAFT,
 )
-from ai import deepseek_client
+from ai import cancellation, deepseek_client
 from ai.knowledge_base import (
     load_base_document,
     load_characteristics_document,
@@ -64,9 +65,16 @@ def save_documents(base_document, characteristics_document):
     return get_documents()
 
 
+def _load_resume_json(value):
+    # SQLite stores the JSONB column as TEXT, so decode it back to a dict.
+    if isinstance(value, str):
+        return json.loads(value) if value.strip() else {}
+    return value or {}
+
+
 def _row_to_draft(db, row):
     messages = db.fetch_all(GET_DRAFT_MESSAGES, (row["id"],))
-    resume_json = row["resume_json"] or {}
+    resume_json = _load_resume_json(row["resume_json"])
     return {
         "id": row["id"],
         "job_description": row["job_description"],
@@ -91,21 +99,41 @@ def discard_draft(db, draft_id):
     db.execute(DELETE_RESUME_DRAFT, (draft_id,))
 
 
-def generate_draft(db, job_description, admissibility_percent, discard_draft_id=None):
-    if discard_draft_id is not None:
-        discard_draft(db, discard_draft_id)
+def _run_in_parallel(first, second):
+    # The JSON (for the .docx) and LaTeX flows are independent DeepSeek calls of several
+    # minutes each, so run them side by side. Workers inherit the job's stop event.
+    event = cancellation.current_event()
 
+    def bound(fn):
+        def run():
+            cancellation.bind(event)
+            return fn()
+        return run
+
+    pool = ThreadPoolExecutor(max_workers=2)
+    try:
+        first_future = pool.submit(bound(first))
+        second_future = pool.submit(bound(second))
+        return first_future.result(), second_future.result()
+    finally:
+        # On failure, don't block on the other call; its result is simply discarded.
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
+def generate_draft(db, job_description, admissibility_percent, discard_draft_id=None):
     base_document = load_base_document()
     characteristics_document = load_characteristics_document()
 
     timestamp = datetime.now().strftime("%Y%m%d%H%M%S")
     pdf_path, docx_path = output_paths("draft", timestamp)
 
-    resume_json = deepseek_client.generate_resume(
-        job_description, base_document, characteristics_document, admissibility_percent
-    )
-    latex, ats_score, keywords = deepseek_client.generate_tailored_resume(
-        job_description, base_document, characteristics_document, admissibility_percent, pdf_path
+    resume_json, (latex, ats_score, keywords) = _run_in_parallel(
+        lambda: deepseek_client.generate_resume(
+            job_description, base_document, characteristics_document, admissibility_percent
+        ),
+        lambda: deepseek_client.generate_tailored_resume(
+            job_description, base_document, characteristics_document, admissibility_percent, pdf_path
+        ),
     )
     resume_json["ats_score"] = ats_score
     resume_json["keywords"] = keywords
@@ -115,19 +143,32 @@ def generate_draft(db, job_description, admissibility_percent, discard_draft_id=
     if personal.get("full_name"):
         resume_json["personal_information"] = personal
 
+    cancellation.check()
     row = db.execute_returning(
         INSERT_RESUME_DRAFT,
         (job_description, admissibility_percent, Jsonb(resume_json), latex, pdf_path, docx_path, None),
     )
+    # Only replace the previous draft once the new one exists, so stopping or failing keeps it.
+    if discard_draft_id is not None:
+        discard_draft(db, discard_draft_id)
     return row["id"]
 
 
 def refine_draft(db, draft_id, instruction):
+    try:
+        return _refine_draft(db, draft_id, instruction)
+    except cancellation.Cancelled:
+        # Close the chat turn so the user's message does not look unanswered.
+        db.execute(INSERT_DRAFT_MESSAGE, (draft_id, "assistant", "Stopped — no changes were made to the resume."))
+        raise
+
+
+def _refine_draft(db, draft_id, instruction):
     row = db.fetch_one(GET_RESUME_DRAFT, (draft_id,))
     if not row:
         raise ValueError("Draft not found")
 
-    resume_json = row["resume_json"]
+    resume_json = _load_resume_json(row["resume_json"])
     latex = row["resume_latex"]
     job_description = row["job_description"]
     admissibility_percent = row["admissibility_percent"]
@@ -138,16 +179,19 @@ def refine_draft(db, draft_id, instruction):
     timestamp = datetime.now().strftime("%Y%m%d%H%M%S")
     pdf_path, docx_path = output_paths(draft_id, timestamp)
 
-    new_resume, _ = deepseek_client.refine_resume(
-        resume_json, instruction, base_document, characteristics_document, admissibility_percent
-    )
-    new_latex, assistant_message, ats_score, keywords = deepseek_client.refine_tailored_resume(
-        latex, instruction, job_description, characteristics_document, admissibility_percent, pdf_path
+    (new_resume, _), (new_latex, assistant_message, ats_score, keywords) = _run_in_parallel(
+        lambda: deepseek_client.refine_resume(
+            resume_json, instruction, base_document, characteristics_document, admissibility_percent
+        ),
+        lambda: deepseek_client.refine_tailored_resume(
+            latex, instruction, job_description, characteristics_document, admissibility_percent, pdf_path
+        ),
     )
     new_resume["ats_score"] = ats_score
     new_resume["keywords"] = keywords
     render_docx(new_resume, docx_path)
 
+    cancellation.check()
     db.execute(
         UPDATE_RESUME_DRAFT,
         (job_description, admissibility_percent, Jsonb(new_resume), new_latex, pdf_path, docx_path, None, draft_id),

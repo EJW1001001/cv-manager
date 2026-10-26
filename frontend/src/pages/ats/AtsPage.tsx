@@ -1,14 +1,16 @@
 import { useState } from 'react'
-import { BookText, FileCode2, Sparkles } from 'lucide-react'
+import { BookText, FileCode2, MessageSquareCode, Sparkles } from 'lucide-react'
 
 import DocumentEditorPane from './DocumentsTab'
 import GeneratorTab from './GeneratorTab'
+import PromptsTab from './PromptsTab'
 import { useDocumentsEditor } from './useDocumentsEditor'
 
 const TABS = [
   { key: 'generator', label: 'Generator', icon: Sparkles },
   { key: 'base', label: 'Base Document', icon: FileCode2 },
   { key: 'characteristics', label: 'Characteristics Document', icon: BookText },
+  { key: 'prompts', label: 'System Prompts', icon: MessageSquareCode },
 ] as const
 
 type TabKey = (typeof TABS)[number]['key']
@@ -69,6 +71,9 @@ export default function AtsPage() {
           isSaving={documents.isSaving}
           kind="markdown"
         />
+      </div>
+      <div hidden={activeTab !== 'prompts'}>
+        <PromptsTab />
       </div>
     </div>
   )

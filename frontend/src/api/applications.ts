@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { apiFetch, ApiError } from './client'
-import type { Application, ApplicationUpdatePayload } from '../types/application'
+import type { Application, ApplicationDraft, ApplicationUpdatePayload } from '../types/application'
 
 const LIST_KEY = ['applications']
 
@@ -30,6 +30,22 @@ export function useDeleteApplication() {
   return useMutation({
     mutationFn: (id: number) => apiFetch<void>(`/applications/${id}`, { method: 'DELETE' }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: LIST_KEY }),
+  })
+}
+
+export function useAnalyzeApplication() {
+  return useMutation({
+    mutationFn: async (formData: FormData) => {
+      const response = await fetch('/api/applications/analyze', {
+        method: 'POST',
+        body: formData,
+      })
+      if (!response.ok) {
+        const text = await response.text().catch(() => response.statusText)
+        throw new ApiError(response.status, text || response.statusText)
+      }
+      return response.json() as Promise<ApplicationDraft>
+    },
   })
 }
 

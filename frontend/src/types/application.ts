@@ -64,6 +64,10 @@ export interface ParsedApplicationData {
   keyword_match: number
 }
 
+export interface ApplicationDraft extends ParsedApplicationData {
+  cv_source: 'uploaded_cv' | 'knowledge_base'
+}
+
 function joinSkills(value: unknown): string {
   if (Array.isArray(value)) {
     return value.map((item) => String(item).trim()).filter(Boolean).join(', ')

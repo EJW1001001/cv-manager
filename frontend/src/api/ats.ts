@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { apiFetch } from './client'
-import type { Documents, Draft, JobStatus } from '../types/ats'
+import type { Documents, Draft, JobStatus, SystemPrompt } from '../types/ats'
 
 export function useDocuments() {
   return useQuery({ queryKey: ['ats-documents'], queryFn: () => apiFetch<Documents>('/ats/documents') })
@@ -11,6 +11,19 @@ export function useSaveDocuments() {
   return useMutation({
     mutationFn: (payload: Documents) =>
       apiFetch<Documents>('/ats/documents', { method: 'PUT', body: JSON.stringify(payload) }),
+  })
+}
+
+export function usePrompts() {
+  return useQuery({ queryKey: ['ats-prompts'], queryFn: () => apiFetch<SystemPrompt[]>('/ats/prompts') })
+}
+
+export function useSavePrompts() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (prompts: Record<string, string | null>) =>
+      apiFetch<SystemPrompt[]>('/ats/prompts', { method: 'PUT', body: JSON.stringify({ prompts }) }),
+    onSuccess: (data) => queryClient.setQueryData(['ats-prompts'], data),
   })
 }
 
@@ -39,6 +52,12 @@ export function useSendChat(draftId: number | null) {
         method: 'POST',
         body: JSON.stringify({ instruction }),
       }),
+  })
+}
+
+export function useCancelJob() {
+  return useMutation({
+    mutationFn: (jobId: string) => apiFetch<void>(`/ats/jobs/${jobId}/cancel`, { method: 'POST' }),
   })
 }
 

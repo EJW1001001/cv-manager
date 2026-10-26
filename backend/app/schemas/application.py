@@ -61,6 +61,21 @@ class ApplicationCreate(BaseModel):
     notes: str = ""
 
 
+class ApplicationDraftOut(BaseModel):
+    company: str
+    job_title: str
+    job_description: str
+    skills_have: str
+    skills_missing: str
+    status: str
+    job_url: str
+    ats_score: int | None = None
+    keyword_match: int
+    interest_level: int
+    notes: str
+    cv_source: str
+
+
 class ResumeAttached(BaseModel):
     resume_id: int
     resume_filename: str

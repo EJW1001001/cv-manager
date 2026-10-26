@@ -1,11 +1,24 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
-import { Download, Eye, FileText, FileType2, Sparkles, Trash2, UserPlus } from 'lucide-react'
+import { Download, Eye, FileText, FileType2, Sparkles, Square, Trash2, UserPlus } from 'lucide-react'
 
-import { draftDocxUrl, draftPdfUrl, useDiscardDraft, useDraft, useGenerateResume, useJobStatus, useSendChat } from '../../api/ats'
+import {
+  draftDocxUrl,
+  draftPdfUrl,
+  useCancelJob,
+  useDiscardDraft,
+  useDraft,
+  useGenerateResume,
+  useJobStatus,
+  useSendChat,
+} from '../../api/ats'
+import { ApiError } from '../../api/client'
+import { usePersistentState } from '../../utils/usePersistentState'
 import ChatPanel from './ChatPanel'
 import ScoreBadge from './ScoreBadge'
+
+const RESUME_PDF_FILENAME = 'Emmanuel Valenciano CV.pdf'
 
 function admissibilityHint(value: number): string {
   if (value <= 0) return '0%: only technologies literally present in your Knowledge Base.'
@@ -14,50 +27,122 @@ function admissibilityHint(value: number): string {
   return `${value}%: may stretch aggressively to maximize ATS score while staying plausible.`
 }
 
+function formatDuration(totalSeconds: number): string {
+  const seconds = Math.max(0, Math.floor(totalSeconds))
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+}
+
+// Seconds since the server started the job, ticking every second while it runs.
+function useElapsedSeconds(startedAt: number | null | undefined): number | null {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!startedAt) return
+    const interval = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(interval)
+  }, [startedAt])
+  return startedAt ? now / 1000 - startedAt : null
+}
+
 export default function GeneratorTab() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
 
-  const [jobDescription, setJobDescription] = useState('')
-  const [admissibility, setAdmissibility] = useState(30)
-  const [draftId, setDraftId] = useState<number | null>(null)
-  const [activeJobId, setActiveJobId] = useState<string | null>(null)
-  const [jobKind, setJobKind] = useState<'generate' | 'chat' | null>(null)
+  // Persisted so the draft, its chat and any running generation survive switching sections.
+  const [jobDescription, setJobDescription] = usePersistentState('ats.jobDescription', '')
+  const [admissibility, setAdmissibility] = usePersistentState('ats.admissibility', 30)
+  const [draftId, setDraftId] = usePersistentState<number | null>('ats.draftId', null)
+  const [activeJobId, setActiveJobId] = usePersistentState<string | null>('ats.activeJobId', null)
+  const [jobKind, setJobKind] = usePersistentState<'generate' | 'chat' | null>('ats.jobKind', null)
+  // The draft shown before a new generation started; restored if that generation is stopped or fails.
+  const [previousDraftId, setPreviousDraftId] = usePersistentState<number | null>('ats.previousDraftId', null)
   const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
 
   const generateMutation = useGenerateResume()
   const chatMutation = useSendChat(draftId)
   const discardMutation = useDiscardDraft()
+  const cancelMutation = useCancelJob()
   const jobStatusQuery = useJobStatus(activeJobId)
   const draftQuery = useDraft(draftId)
 
   useEffect(() => {
     const status = jobStatusQuery.data
-    if (!status || !activeJobId) return
+    if (!activeJobId) return
 
-    if (status.status === 'succeeded') {
-      if (status.draft_id !== null) {
-        queryClient.invalidateQueries({ queryKey: ['ats-draft', status.draft_id] })
-        setDraftId(status.draft_id)
+    function finish(succeededDraftId: number | null) {
+      if (succeededDraftId !== null) {
+        queryClient.invalidateQueries({ queryKey: ['ats-draft', succeededDraftId] })
+        setDraftId(succeededDraftId)
+      } else if (jobKind === 'generate' && previousDraftId !== null) {
+        setDraftId(previousDraftId)
       }
-      setActiveJobId(null)
-      setJobKind(null)
-    } else if (status.status === 'failed') {
-      setError(status.error ?? 'Something went wrong.')
+      if (jobKind === 'chat' && draftId !== null) queryClient.invalidateQueries({ queryKey: ['ats-draft', draftId] })
+      setPreviousDraftId(null)
       setActiveJobId(null)
       setJobKind(null)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [jobStatusQuery.data, activeJobId])
+
+    if (jobStatusQuery.error) {
+      setError(
+        jobStatusQuery.error instanceof ApiError && jobStatusQuery.error.status === 404
+          ? 'The previous task was interrupted (the server restarted). Your last saved draft is still here — please run it again.'
+          : jobStatusQuery.error instanceof Error
+            ? jobStatusQuery.error.message
+            : 'The generation task is no longer available. Please generate again.',
+      )
+      finish(null)
+      return
+    }
+
+    if (!status) return
+
+    if (status.status === 'succeeded') {
+      finish(status.draft_id)
+    } else if (status.status === 'failed') {
+      setError(status.error ?? 'Something went wrong.')
+      finish(null)
+    } else if (status.status === 'cancelled') {
+      finish(null)
+    }
+  }, [
+    jobStatusQuery.data,
+    jobStatusQuery.error,
+    activeJobId,
+    jobKind,
+    draftId,
+    previousDraftId,
+    queryClient,
+    setActiveJobId,
+    setDraftId,
+    setJobKind,
+    setPreviousDraftId,
+  ])
+
+  // A remembered draft may have been discarded elsewhere; forget it instead of showing an error forever.
+  useEffect(() => {
+    if (draftQuery.error instanceof ApiError && draftQuery.error.status === 404) setDraftId(null)
+  }, [draftQuery.error, setDraftId])
 
   const isBusy = activeJobId !== null
   const draft = draftQuery.data ?? null
+  const elapsedSeconds = useElapsedSeconds(isBusy ? jobStatusQuery.data?.started_at : null)
+  const timeLimitSeconds = jobStatusQuery.data?.time_limit_seconds ?? null
+  const elapsedLabel =
+    elapsedSeconds === null
+      ? '0:00'
+      : timeLimitSeconds
+        ? `${formatDuration(Math.min(elapsedSeconds, timeLimitSeconds))} / ${formatDuration(timeLimitSeconds)}`
+        : formatDuration(elapsedSeconds)
+  // Warn in the last minute before the backend cuts the task off.
+  const nearLimit = elapsedSeconds !== null && timeLimitSeconds !== null && timeLimitSeconds - elapsedSeconds <= 60
 
   function handleGenerate() {
     const jd = jobDescription.trim()
     if (!jd) return
     setError(null)
+    setNotice(null)
     const discardId = draftId
+    setPreviousDraftId(draftId)
     setDraftId(null)
     generateMutation.mutate(
       { job_description: jd, admissibility_percent: admissibility, discard_draft_id: discardId },
@@ -66,14 +151,40 @@ export default function GeneratorTab() {
           setActiveJobId(data.job_id)
           setJobKind('generate')
         },
-        onError: (err) => setError((err as Error).message),
+        onError: (err) => {
+          setError((err as Error).message)
+          setDraftId(discardId)
+          setPreviousDraftId(null)
+        },
       },
     )
+  }
+
+  function handleStop() {
+    if (!activeJobId) return
+    // Unlock the UI right away; the backend stops at its next checkpoint and saves nothing.
+    cancelMutation.mutate(activeJobId)
+    if (jobKind === 'generate') {
+      setDraftId(previousDraftId)
+      setNotice(
+        previousDraftId !== null
+          ? 'Generation stopped. Your previous resume was kept.'
+          : 'Generation stopped. Nothing was saved.',
+      )
+    } else {
+      setNotice('Stopped. The resume was not changed.')
+      // The backend posts a "Stopped" chat message once it reaches its checkpoint.
+      window.setTimeout(() => queryClient.invalidateQueries({ queryKey: ['ats-draft', draftId] }), 1500)
+    }
+    setPreviousDraftId(null)
+    setActiveJobId(null)
+    setJobKind(null)
   }
 
   function handleSendChat(instruction: string) {
     if (!draftId) return
     setError(null)
+    setNotice(null)
     chatMutation.mutate(instruction, {
       onSuccess: (data) => {
         setActiveJobId(data.job_id)
@@ -94,8 +205,7 @@ export default function GeneratorTab() {
     if (!draft) return
     const response = await fetch(draftPdfUrl(draft.id))
     const blob = await response.blob()
-    const company = (draft.resume_json.company || 'resume').replace(/\s+/g, '_')
-    const file = new File([blob], `${company}_resume.pdf`, { type: 'application/pdf' })
+    const file = new File([blob], RESUME_PDF_FILENAME, { type: 'application/pdf' })
     navigate('/applications/new', {
       state: { resumeJson: draft.resume_json, jobDescription: draft.job_description, cvFile: file },
     })
@@ -143,26 +253,48 @@ export default function GeneratorTab() {
               {jobKind === 'generate' ? 'Generating…' : 'Generate Resume'}
             </button>
 
-            <button
-              type="button"
-              onClick={handleDiscard}
-              disabled={!hasDraft || isBusy}
-              className="flex items-center gap-1.5 rounded-full px-4 py-2.5 text-sm font-semibold text-text-secondary hover:bg-error/10 hover:text-error disabled:opacity-40"
-            >
-              <Trash2 size={14} />
-              Discard
-            </button>
+            {isBusy ? (
+              <button
+                type="button"
+                onClick={handleStop}
+                title="Stop the agent"
+                className="flex items-center gap-1.5 rounded-full bg-error px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:opacity-90"
+              >
+                <Square size={13} fill="currentColor" />
+                Stop
+                <span
+                  className={`ml-1 rounded-full bg-white/20 px-2 py-0.5 font-mono text-xs tabular-nums ${nearLimit ? 'animate-pulse' : ''}`}
+                  title="Elapsed time / time limit"
+                >
+                  {elapsedLabel}
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleDiscard}
+                disabled={!hasDraft}
+                className="flex items-center gap-1.5 rounded-full px-4 py-2.5 text-sm font-semibold text-text-secondary hover:bg-error/10 hover:text-error disabled:opacity-40"
+              >
+                <Trash2 size={14} />
+                Discard
+              </button>
+            )}
           </div>
           <div className="mt-1.5 text-xs text-text-secondary">{admissibilityHint(admissibility)}</div>
         </div>
 
         {error ? <div className="rounded-xl bg-error/10 px-3 py-2 text-sm text-error">{error}</div> : null}
+        {notice ? (
+          <div className="rounded-xl bg-bg-main px-3 py-2 text-sm font-semibold text-text-secondary">{notice}</div>
+        ) : null}
 
         <ChatPanel
           messages={draft?.messages ?? []}
           disabled={!hasDraft || isBusy}
           sending={jobKind === 'chat'}
           onSend={handleSendChat}
+          onStop={handleStop}
         />
       </div>
 
@@ -192,7 +324,7 @@ export default function GeneratorTab() {
             </button>
             <a
               href={draft ? draftPdfUrl(draft.id) : undefined}
-              download={draft ? `${(draft.resume_json.company || 'resume').replace(/\s+/g, '_')}_resume.pdf` : undefined}
+              download={draft ? RESUME_PDF_FILENAME : undefined}
               aria-disabled={!resultsReady}
               className={`flex items-center gap-1.5 rounded-full bg-bg-main px-3 py-2 text-xs font-bold text-text-primary hover:bg-hover hover:text-btn-primary ${!resultsReady ? 'pointer-events-none opacity-40' : ''}`}
             >

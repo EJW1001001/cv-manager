@@ -1,5 +1,5 @@
 import { NavLink, Outlet } from 'react-router-dom'
-import { LayoutDashboard, Briefcase, FilePlus2, UserRound, Sparkles } from 'lucide-react'
+import { LayoutDashboard, Briefcase, FilePlus2, UserRound, Sparkles, Globe, Mail } from 'lucide-react'
 
 const NAV_ITEMS = [
   { to: '/', label: 'Dashboard', end: true, icon: LayoutDashboard },
@@ -7,6 +7,8 @@ const NAV_ITEMS = [
   { to: '/applications/new', label: 'Add Application', icon: FilePlus2 },
   { to: '/profile', label: 'Resume Viewer', icon: UserRound },
   { to: '/ats', label: 'Resume Generator', icon: Sparkles },
+  { to: '/inbox', label: 'Inbox', icon: Mail },
+  { to: '/job-sites', label: 'Job Sites', icon: Globe },
 ]
 
 export default function AppShell() {
@@ -14,15 +16,7 @@ export default function AppShell() {
     <div className="flex min-h-screen flex-col bg-bg-main text-text-primary">
       <header className="sticky top-0 z-10 border-b border-border/80 bg-card/95 backdrop-blur">
         <div className="mx-auto flex max-w-[1400px] items-center gap-8 px-6 py-3">
-          <div className="flex items-center gap-3">
-            <img src="/logo.png" alt="Resume Manager" className="h-9 w-9 rounded-lg shadow-sm" />
-            <div className="leading-tight">
-              <div className="text-[15px] font-extrabold tracking-tight">Resume Manager</div>
-              <div className="text-[11px] text-text-secondary">Job Application Tracker</div>
-            </div>
-          </div>
-
-          <nav className="flex flex-1 items-center gap-1">
+          <nav className="flex flex-1 flex-wrap items-center gap-1">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon
               return (

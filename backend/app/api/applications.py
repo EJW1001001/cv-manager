@@ -3,11 +3,36 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
+from ai.deepseek_client import DeepSeekError
+
 from ..deps import get_db
-from ..schemas.application import ApplicationCreate, ApplicationOut, ApplicationUpdate, ResumeAttached
-from ..services import application_service
+from ..schemas.application import (
+    ApplicationCreate,
+    ApplicationDraftOut,
+    ApplicationOut,
+    ApplicationUpdate,
+    ResumeAttached,
+)
+from ..services import application_assistant, application_service
 
 router = APIRouter(prefix="/api/applications", tags=["applications"])
+
+
+@router.post("/analyze", response_model=ApplicationDraftOut)
+def analyze_application(
+    job_description: str = Form(""),
+    job_url: str = Form(""),
+    file: UploadFile | None = File(None),
+):
+    cv_filename, cv_bytes = None, None
+    if file is not None and file.filename:
+        cv_filename, cv_bytes = file.filename, file.file.read()
+    try:
+        return application_assistant.analyze(job_description, job_url, cv_filename, cv_bytes)
+    except application_assistant.AssistantInputError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    except DeepSeekError as error:
+        raise HTTPException(status_code=502, detail=str(error))
 
 
 @router.get("", response_model=list[ApplicationOut])
@@ -76,7 +101,8 @@ def update_application(application_id: int, payload: ApplicationUpdate, db=Depen
 
 @router.delete("/{application_id}", status_code=204)
 def delete_application(application_id: int, db=Depends(get_db)):
-    application_service.delete_application(db, application_id)
+    if not application_service.delete_application(db, application_id):
+        raise HTTPException(status_code=404, detail="Application not found")
 
 
 @router.get("/{application_id}/resume")

@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { useLocation } from 'react-router-dom'
-import { Briefcase, ChevronDown, FileText, Gauge, IdCard, StickyNote } from 'lucide-react'
+import { Briefcase, ChevronDown, FileText, Gauge, IdCard, Loader2, Sparkles, StickyNote } from 'lucide-react'
 
-import { useCreateApplication } from '../../api/applications'
+import { useAnalyzeApplication, useCreateApplication } from '../../api/applications'
 import { APPLICATION_STATUSES, normalizeApplicationData } from '../../types/application'
 import type { ParsedApplicationData } from '../../types/application'
 import type { ResumeJson } from '../../types/ats'
@@ -73,7 +73,12 @@ export default function AddApplicationPage() {
   const [jsonError, setJsonError] = useState<string | null>(null)
   const [successMessage, setSuccessMessage] = useState<string | null>(null)
 
+  const [postingText, setPostingText] = useState('')
+  const [postingUrl, setPostingUrl] = useState('')
+  const [aiMessage, setAiMessage] = useState<string | null>(null)
+
   const createMutation = useCreateApplication()
+  const analyzeMutation = useAnalyzeApplication()
 
   useEffect(() => {
     const handoff = location.state as AtsHandoffState | null
@@ -123,6 +128,37 @@ export default function AddApplicationPage() {
     setCvFile(file)
   }
 
+  function handleAutofill() {
+    setAiMessage(null)
+    setSuccessMessage(null)
+    const formData = new FormData()
+    formData.append('job_description', postingText)
+    formData.append('job_url', postingUrl)
+    if (cvFile) formData.append('file', cvFile)
+
+    analyzeMutation.mutate(formData, {
+      onSuccess: ({ cv_source, ...draft }) => {
+        setForm(draft)
+        setAiMessage(
+          cv_source === 'uploaded_cv'
+            ? `Filled using ${cvFile?.name ?? 'your CV'}. Review the fields below, then save.`
+            : 'No CV dropped, so your Resume Generator Knowledge Base was used. Review the fields below, then save.',
+        )
+      },
+    })
+  }
+
+  function analyzeErrorMessage() {
+    const message = (analyzeMutation.error as Error).message
+    try {
+      const parsed = JSON.parse(message) as { detail?: unknown }
+      if (typeof parsed.detail === 'string') return parsed.detail
+    } catch {
+      // Not JSON: show the raw message.
+    }
+    return message
+  }
+
   function handleSave() {
     setSuccessMessage(null)
     const formData = new FormData()
@@ -145,6 +181,9 @@ export default function AddApplicationPage() {
         setForm(EMPTY_FORM)
         setCvFile(null)
         setJsonFileName(null)
+        setPostingText('')
+        setPostingUrl('')
+        setAiMessage(null)
       },
     })
   }
@@ -155,7 +194,10 @@ export default function AddApplicationPage() {
     <div className="flex flex-col gap-4">
       <div>
         <h1 className="text-2xl font-extrabold">Add Application</h1>
-        <p className="text-sm text-text-secondary">Drop a CV and/or an application JSON, then review before saving.</p>
+        <p className="text-sm text-text-secondary">
+          Drop your CV, paste the job description and let the AI fill the form — or drop an application JSON. Review
+          before saving.
+        </p>
       </div>
 
       <div className="grid grid-cols-2 gap-4">
@@ -177,6 +219,53 @@ export default function AddApplicationPage() {
         />
       </div>
       {jsonError ? <div className="text-sm text-error">{jsonError}</div> : null}
+
+      <div className="rounded-2xl border border-btn-primary/30 bg-card p-5 shadow-sm">
+        <div className="mb-1 flex items-center gap-2 text-base font-bold">
+          <Sparkles size={17} className="text-btn-primary" />
+          AI assistant
+        </div>
+        <p className="mb-3 text-xs text-text-secondary">
+          Paste the job posting and click Auto-fill. The AI compares it with the CV dropped above (or your Knowledge Base)
+          and fills company, title, skills, ATS score, notes and the rest of the form.
+        </p>
+        <textarea
+          className={`${textareaClass} min-h-[140px] resize-y`}
+          rows={6}
+          placeholder="Paste the full job description here (any language, messy text is fine)…"
+          value={postingText}
+          onChange={(e) => setPostingText(e.target.value)}
+          disabled={analyzeMutation.isPending}
+        />
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <input
+            className={`${inputClass} min-w-[220px] flex-1`}
+            placeholder="Job URL (optional)"
+            value={postingUrl}
+            onChange={(e) => setPostingUrl(e.target.value)}
+            disabled={analyzeMutation.isPending}
+          />
+          <span className="text-xs text-text-secondary">
+            CV: {cvFile ? <strong className="text-text-primary">{cvFile.name}</strong> : 'Knowledge Base (no file dropped)'}
+          </span>
+          <button
+            type="button"
+            onClick={handleAutofill}
+            disabled={!postingText.trim() || analyzeMutation.isPending}
+            className="flex items-center gap-2 rounded-full bg-btn-primary px-5 py-2 text-sm font-bold text-white shadow-sm hover:bg-btn-hover disabled:opacity-50"
+          >
+            {analyzeMutation.isPending ? <Loader2 size={15} className="animate-spin" /> : <Sparkles size={15} />}
+            {analyzeMutation.isPending ? 'Analyzing…' : 'Auto-fill with AI'}
+          </button>
+        </div>
+        {analyzeMutation.isPending ? (
+          <div className="mt-3 text-xs text-text-secondary">Reading the posting and your CV — this can take up to a minute…</div>
+        ) : null}
+        {analyzeMutation.isError ? <div className="mt-3 text-sm text-error">{analyzeErrorMessage()}</div> : null}
+        {aiMessage && !analyzeMutation.isPending ? (
+          <div className="mt-3 text-sm font-semibold text-success">{aiMessage}</div>
+        ) : null}
+      </div>
 
       <div className="rounded-2xl border border-border bg-card px-6 py-1 shadow-sm">
         <div className="border-b border-border py-4">

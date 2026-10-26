@@ -1,38 +1,28 @@
 import json
+import logging
 import os
 import re
+import time
 from datetime import datetime, timezone
 
 import requests
 from dotenv import load_dotenv
 
+from ai import cancellation
+from ai.prompts import render_system_prompt
+
 API_URL = "https://api.deepseek.com/chat/completions"
-MODEL = "deepseek-v4-pro"
-REQUEST_TIMEOUT = 120
-LATEX_MAX_TOKENS = 16384
+# deepseek-v4-pro can take many minutes per call (or hang) under load; flash answers in seconds.
+# Override with DEEPSEEK_MODEL in .env (e.g. DEEPSEEK_MODEL=deepseek-v4-pro).
+DEFAULT_MODEL = "deepseek-flash"
+REQUEST_TIMEOUT = 300
+# deepseek-v4-pro reasons before answering and that reasoning counts toward max_tokens,
+# so budgets must leave plenty of room. Only the tokens actually used are billed.
+DEFAULT_MAX_TOKENS = 32768
+MAX_TOKENS_CEILING = 131072
 
-RESUME_SCHEMA_HINT = """{
-  "personal_information": {"full_name": "", "email": "", "phone": "", "location": "", "linkedin_url": "", "github_url": ""},
-  "summary": "",
-  "skills": ["..."],
-  "experience": [
-    {"company": "", "role": "", "dates": "", "bullets": ["..."]}
-  ],
-  "projects": [
-    {"name": "", "description": "", "bullets": ["..."]}
-  ],
-  "education": [
-    {"institution": "", "degree": "", "dates": ""}
-  ],
-  "certifications": ["..."],
-  "languages": ["..."],
-  "keywords": ["..."],
-  "ats_score": 0,
-  "generated_at": "",
-  "job_title": "",
-  "company": ""
-}"""
-
+# uvicorn's logger is shown in the server console at INFO level.
+logger = logging.getLogger("uvicorn.error")
 
 class DeepSeekError(Exception):
     pass
@@ -50,6 +40,11 @@ def _api_key():
             "DEEPSEEK_API_KEY is not configured. Add your real key to the .env file."
         )
     return key
+
+
+def _model():
+    load_dotenv()
+    return os.getenv("DEEPSEEK_MODEL") or DEFAULT_MODEL
 
 
 def _admissibility_guidance(admissibility_percent):
@@ -74,7 +69,7 @@ def _admissibility_guidance(admissibility_percent):
 
 def _chat_completion(messages, json_mode=True, max_tokens=4096):
     payload = {
-        "model": MODEL,
+        "model": _model(),
         "messages": messages,
         "temperature": 0.4,
         "max_tokens": max_tokens,
@@ -82,6 +77,8 @@ def _chat_completion(messages, json_mode=True, max_tokens=4096):
     if json_mode:
         payload["response_format"] = {"type": "json_object"}
 
+    cancellation.check()
+    started = time.monotonic()
     try:
         response = requests.post(
             API_URL,
@@ -95,6 +92,15 @@ def _chat_completion(messages, json_mode=True, max_tokens=4096):
     except requests.RequestException as error:
         raise DeepSeekError(f"Could not reach DeepSeek API: {error}") from error
 
+    # The user may have pressed Stop while this request was in flight: drop its result.
+    cancellation.check()
+    if response.status_code == 402:
+        raise DeepSeekError(
+            "Your DeepSeek account has no balance left. Top it up at https://platform.deepseek.com/top_up "
+            "and try again."
+        )
+    if response.status_code == 401:
+        raise DeepSeekError("DeepSeek rejected the API key. Check DEEPSEEK_API_KEY in the .env file.")
     if response.status_code != 200:
         raise DeepSeekError(f"DeepSeek API error ({response.status_code}): {response.text}")
 
@@ -102,7 +108,21 @@ def _chat_completion(messages, json_mode=True, max_tokens=4096):
         choice = response.json()["choices"][0]
         content = choice["message"]["content"]
     except (KeyError, IndexError, ValueError) as error:
-        raise DeepSeekError(f"Unexpected DeepSeek response shape: {error}") from error
+        # DeepSeek sometimes answers 200 with an error body (e.g. during an outage); show it.
+        raise DeepSeekError(
+            f"DeepSeek returned no answer ({error}). It may be having an outage — check "
+            f"https://status.deepseek.com. Response: {response.text[:300]}"
+        ) from error
+
+    usage = response.json().get("usage", {})
+    logger.info(
+        "DeepSeek call (%s): %.1fs, prompt=%s tokens, completion=%s tokens, finish=%s",
+        payload["model"],
+        time.monotonic() - started,
+        usage.get("prompt_tokens"),
+        usage.get("completion_tokens"),
+        choice.get("finish_reason"),
+    )
 
     if choice.get("finish_reason") == "length":
         raise ResponseTruncatedError(
@@ -112,17 +132,25 @@ def _chat_completion(messages, json_mode=True, max_tokens=4096):
     return content
 
 
-def _chat_completion_latex(messages, retries=2):
-    last_error = None
-    for _ in range(retries + 1):
+def _chat_completion_with_budget(messages, json_mode, max_tokens, retries):
+    # Retrying with the same budget fails the same way, so each retry doubles it.
+    budget = max_tokens
+    for attempt in range(retries + 1):
         try:
-            return _chat_completion(messages, json_mode=False, max_tokens=LATEX_MAX_TOKENS)
-        except ResponseTruncatedError as error:
-            last_error = error
+            return _chat_completion(messages, json_mode=json_mode, max_tokens=budget)
+        except ResponseTruncatedError:
+            if attempt == retries or budget >= MAX_TOKENS_CEILING:
+                break
+            budget = min(budget * 2, MAX_TOKENS_CEILING)
+    kind = "JSON response" if json_mode else "response"
     raise DeepSeekError(
-        "DeepSeek's response kept getting cut off before finishing, even after retries. "
-        "Try shortening the Characteristics document, or generate again."
-    ) from last_error
+        f"DeepSeek's {kind} kept getting cut off before finishing, even with a {budget}-token budget. "
+        "Try a shorter instruction or a shorter Characteristics document."
+    )
+
+
+def _chat_completion_latex(messages, retries=2):
+    return _chat_completion_with_budget(messages, False, DEFAULT_MAX_TOKENS, retries)
 
 
 def _strip_code_fence(text):
@@ -137,19 +165,11 @@ def _parse_json_response(raw_text):
     return json.loads(_strip_code_fence(raw_text))
 
 
-def _chat_completion_json(messages, max_tokens=8192, retries=1):
-    last_error = None
-    for _ in range(retries + 1):
-        try:
-            return _chat_completion(messages, json_mode=True, max_tokens=max_tokens)
-        except ResponseTruncatedError as error:
-            last_error = error
-    raise DeepSeekError(
-        "DeepSeek's JSON response kept getting cut off before finishing, even after retries."
-    ) from last_error
+def _chat_completion_json(messages, max_tokens=DEFAULT_MAX_TOKENS, retries=2):
+    return _chat_completion_with_budget(messages, True, max_tokens, retries)
 
 
-def _request_json(messages, max_tokens=8192):
+def _request_json(messages, max_tokens=DEFAULT_MAX_TOKENS):
     raw = _chat_completion_json(messages, max_tokens=max_tokens)
     try:
         return _parse_json_response(raw)
@@ -167,26 +187,7 @@ def _request_json(messages, max_tokens=8192):
 
 
 def generate_resume(job_description, base_document, characteristics_document, admissibility_percent):
-    system_prompt = (
-        "You are an expert ATS resume writer. Respond with ONLY one valid JSON object, "
-        "no markdown fences, no prose before or after it.\n"
-        f"The JSON MUST match exactly this schema:\n{RESUME_SCHEMA_HINT}\n"
-        "You will be given two documents written by the candidate:\n"
-        "- BASE_DOCUMENT: written in LaTeX source. It contains personal information, professional "
-        "summary, education, and languages. Read through the LaTeX markup and extract the actual "
-        "facts/content — ignore LaTeX commands and formatting, they are not part of the data.\n"
-        "- CHARACTERISTICS_DOCUMENT: written in Markdown. It contains skills, certifications, work "
-        "experience, projects, technologies, soft skills, and possibly formatting/style preferences.\n"
-        "Read both documents carefully — they are the ONLY source of truth about the candidate. "
-        "Identity, contact, and education facts must come verbatim from them — never invented.\n"
-        f"Admissibility rule: {_admissibility_guidance(admissibility_percent)}\n"
-        "Any invented (not literally present in the documents) item must still appear in \"keywords\".\n"
-        "If the CHARACTERISTICS_DOCUMENT specifies formatting preferences (bullet counts, tone, "
-        "section order, etc.), follow them.\n"
-        "Set \"ats_score\" to your own honest 0-100 estimate of how well this resume matches the "
-        "job description using standard ATS keyword-matching heuristics."
-    )
-
+    system_prompt = render_system_prompt("generate_resume", admissibility=_admissibility_guidance(admissibility_percent))
     user_prompt = (
         f"### JOB_DESCRIPTION\n{job_description}\n\n"
         f"### BASE_DOCUMENT\n{base_document}\n\n"
@@ -206,19 +207,7 @@ def generate_resume(job_description, base_document, characteristics_document, ad
 
 
 def refine_resume(current_resume, instruction, base_document, characteristics_document, admissibility_percent):
-    system_prompt = (
-        "You are an expert ATS resume writer helping the user edit an existing resume via chat "
-        "instructions. Respond with ONLY one valid JSON object, no markdown fences, no prose.\n"
-        "The JSON MUST have exactly two top-level keys: \"resume\" (the FULL updated resume JSON, "
-        f"matching this schema, preserving unaffected fields:\n{RESUME_SCHEMA_HINT}\n) and "
-        "\"assistant_message\" (a short, friendly, one-to-two sentence note describing what you "
-        "changed).\n"
-        f"Admissibility rule: {_admissibility_guidance(admissibility_percent)}\n"
-        "The candidate's BASE_DOCUMENT (LaTeX source — read through the markup for the actual facts) "
-        "and CHARACTERISTICS_DOCUMENT (Markdown) remain the only source of truth about them — keep "
-        "obeying any formatting preferences written there."
-    )
-
+    system_prompt = render_system_prompt("refine_resume", admissibility=_admissibility_guidance(admissibility_percent))
     user_prompt = (
         f"### CURRENT_RESUME_JSON\n{json.dumps(current_resume, indent=2)}\n\n"
         f"### USER_INSTRUCTION\n{instruction}\n\n"
@@ -240,35 +229,8 @@ def refine_resume(current_resume, instruction, base_document, characteristics_do
     return resume, assistant_message
 
 
-LATEX_SYSTEM_PROMPT = (
-    "You are an expert LaTeX resume writer. You will be given a LaTeX resume template "
-    "written by the candidate (BASE_DOCUMENT). It has a FIXED part (the preamble — "
-    "everything from \\documentclass through \\begin{{document}} — and the header block "
-    "with name, location, phone, email, LinkedIn and GitHub links) and a VARIABLE part "
-    "(Profile, Core Skills, Selected Technical Projects, Technical Experience, and "
-    "Additional Information/Languages sections).\n"
-    "Your task: output a COMPLETE, compilable LaTeX document that:\n"
-    "1. Copies the preamble EXACTLY, character for character, with no changes whatsoever.\n"
-    "2. Copies the header block (name, location, phone, email, LinkedIn, GitHub) EXACTLY as "
-    "given, character for character — never omit, shorten, or alter the links.\n"
-    "3. Rewrites ONLY the Profile, Core Skills, Selected Technical Projects, Technical "
-    "Experience, and Additional Information/Languages sections, tailored to the job "
-    "description, using facts from CHARACTERISTICS_DOCUMENT (the candidate's full catalog "
-    "of skills/certifications/experience/projects, in Markdown).\n"
-    "4. Matches the SAME density/length as the example content in BASE_DOCUMENT for those "
-    "sections (same approximate number of skill lines, the same number of projects with "
-    "similar bullet counts, one experience entry with a similar number of bullets) so the "
-    "final document fits on EXACTLY ONE PAGE, like the example.\n"
-    "5. {admissibility}\n"
-    "6. Output ONLY the raw LaTeX source. No markdown fences, no explanations, no prose "
-    "before or after — the output is compiled directly with a LaTeX engine."
-)
-
-
 def generate_resume_latex(job_description, base_document, characteristics_document, admissibility_percent):
-    system_prompt = LATEX_SYSTEM_PROMPT.format(
-        admissibility=f"Admissibility rule: {_admissibility_guidance(admissibility_percent)}"
-    )
+    system_prompt = render_system_prompt("generate_latex", admissibility=_admissibility_guidance(admissibility_percent))
     user_prompt = (
         f"### JOB_DESCRIPTION\n{job_description}\n\n"
         f"### BASE_DOCUMENT\n{base_document}\n\n"
@@ -285,16 +247,7 @@ def generate_resume_latex(job_description, base_document, characteristics_docume
 
 
 def shorten_resume_latex(current_latex, characteristics_document, admissibility_percent):
-    system_prompt = (
-        "You are an expert LaTeX resume writer. The candidate's compiled resume currently "
-        "overflows past one page. Shorten the VARIABLE sections (Profile, Core Skills, "
-        "Selected Technical Projects, Technical Experience, Additional Information) so the "
-        "document fits on EXACTLY ONE PAGE — tighten wording, trim the least relevant "
-        "bullets, but keep the strongest, most quantified achievements. "
-        "Copy the preamble and header block EXACTLY, character for character, unchanged. "
-        f"Admissibility rule: {_admissibility_guidance(admissibility_percent)}\n"
-        "Output ONLY the complete corrected LaTeX source — no markdown fences, no prose."
-    )
+    system_prompt = render_system_prompt("shorten_latex", admissibility=_admissibility_guidance(admissibility_percent))
     user_prompt = (
         f"### CURRENT_LATEX\n{current_latex}\n\n"
         f"### CHARACTERISTICS_DOCUMENT\n{characteristics_document}\n\n"
@@ -309,12 +262,7 @@ def shorten_resume_latex(current_latex, characteristics_document, admissibility_
 
 
 def fix_resume_latex(current_latex, error_log):
-    system_prompt = (
-        "You are an expert LaTeX debugger. The following LaTeX document failed to compile. "
-        "Fix ONLY the syntax error(s) causing the failure — do not change the wording, "
-        "content, structure, or formatting otherwise. "
-        "Output ONLY the complete corrected LaTeX source — no markdown fences, no prose."
-    )
+    system_prompt = render_system_prompt("fix_latex")
     user_prompt = (
         f"### LATEX_SOURCE\n{current_latex}\n\n"
         f"### COMPILER_ERROR_LOG\n{error_log}\n\n"
@@ -329,18 +277,7 @@ def fix_resume_latex(current_latex, error_log):
 
 
 def refine_resume_latex(current_latex, instruction, characteristics_document, admissibility_percent):
-    system_prompt = (
-        "You are an expert LaTeX resume writer helping the user edit an existing resume via "
-        "chat instructions. Copy the preamble and header block EXACTLY, character for "
-        "character, unchanged, unless the instruction explicitly asks to change contact "
-        "info. Apply the user's instruction to the VARIABLE sections while keeping the "
-        "document fitting on EXACTLY ONE PAGE.\n"
-        f"Admissibility rule: {_admissibility_guidance(admissibility_percent)}\n"
-        "Output format — first line starts with 'MESSAGE: ' followed by a short, friendly "
-        "one-sentence summary of what you changed. Then, on its own line, write exactly "
-        "'---LATEX---'. Then output the COMPLETE updated LaTeX source. Nothing else, no "
-        "markdown fences."
-    )
+    system_prompt = render_system_prompt("refine_latex", admissibility=_admissibility_guidance(admissibility_percent))
     user_prompt = (
         f"### CURRENT_LATEX\n{current_latex}\n\n"
         f"### USER_INSTRUCTION\n{instruction}\n\n"
@@ -369,15 +306,7 @@ def refine_resume_latex(current_latex, instruction, characteristics_document, ad
 
 
 def evaluate_ats_score(resume_text, job_description):
-    system_prompt = (
-        "You are an ATS (Applicant Tracking System) evaluator. You will be given the plain "
-        "text extracted from a candidate's resume PDF — exactly as an ATS parser would read "
-        "it — and a job description. Respond with ONLY one valid JSON object: "
-        '{"ats_score": 0, "keywords": ["..."]}\n'
-        "ats_score: your honest 0-100 estimate of how well this resume matches the job "
-        "description, using standard ATS keyword-matching heuristics.\n"
-        "keywords: the job-relevant keywords actually found in the resume text."
-    )
+    system_prompt = render_system_prompt("evaluate_ats")
     user_prompt = (
         f"### RESUME_TEXT\n{resume_text}\n\n"
         f"### JOB_DESCRIPTION\n{job_description}\n\n"
@@ -474,3 +403,38 @@ def _compile_with_fix_retries(latex, pdf_output_path, max_fix_attempts):
                 latex = fix_resume_latex(latex, str(error))
 
     raise DeepSeekError(f"The generated LaTeX could not be compiled: {last_error}")
+
+
+def classify_emails(emails, applications, statuses):
+    system_prompt = render_system_prompt("classify_emails", statuses=", ".join(statuses))
+    email_blocks = "\n\n".join(
+        f"--- EMAIL {index} ---\nFrom: {item['from']}\nSubject: {item['subject']}\n"
+        f"Date: {item['received_at'] or 'unknown'}\n\n{item['body']}"
+        for index, item in enumerate(emails)
+    )
+    user_prompt = (
+        f"### APPLICATIONS\n{json.dumps(applications, ensure_ascii=False)}\n\n"
+        f"### EMAILS\n{email_blocks}\n\n"
+        "Return ONLY the JSON object described, with one result per email."
+    )
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_prompt},
+    ]
+    result = _request_json(messages)
+    return result.get("results", [])
+
+
+def analyze_application(job_posting, job_url, cv_text, statuses):
+    system_prompt = render_system_prompt("analyze_application", statuses=", ".join(statuses))
+    user_prompt = (
+        f"### JOB_POSTING\n{job_posting}\n\n"
+        f"### JOB_URL\n{job_url or '(none)'}\n\n"
+        f"### CANDIDATE_CV\n{cv_text or '(no CV provided)'}\n\n"
+        "Return ONLY the JSON object described."
+    )
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_prompt},
+    ]
+    return _request_json(messages)

@@ -120,6 +120,24 @@ WHERE id=%s
 """
 
 
+DELETE_RESUME = """
+
+DELETE FROM resumes
+
+WHERE id=%s
+
+"""
+
+
+COUNT_RESUME_REFERENCES = """
+
+SELECT
+(SELECT COUNT(*) FROM applications WHERE resume_id=%s)
++ (SELECT COUNT(*) FROM resume_drafts WHERE resume_id=%s) AS total
+
+"""
+
+
 UPDATE_APPLICATION_RESUME = """
 
 UPDATE applications
@@ -314,5 +332,71 @@ FROM resume_draft_messages
 WHERE draft_id=%s
 
 ORDER BY created_at ASC
+
+"""
+
+
+INSERT_EMAIL_SUGGESTION = """
+
+INSERT INTO email_suggestions(
+
+message_id, from_address, subject, received_at, snippet, category,
+application_id, company, job, suggested_status, interview_date, summary, state
+
+)
+
+VALUES(
+
+%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s
+
+)
+
+ON CONFLICT (message_id) DO NOTHING
+
+"""
+
+
+GET_PROCESSED_EMAIL_IDS = """
+
+SELECT message_id
+
+FROM email_suggestions
+
+"""
+
+
+GET_EMAIL_SUGGESTIONS = """
+
+SELECT s.*, a.company AS app_company, a.job AS app_job, a.status AS app_status
+
+FROM email_suggestions s
+
+LEFT JOIN applications a ON a.id = s.application_id
+
+WHERE s.state IN (%s, %s)
+
+ORDER BY s.received_at DESC NULLS LAST, s.id DESC
+
+"""
+
+
+GET_EMAIL_SUGGESTION = """
+
+SELECT *
+
+FROM email_suggestions
+
+WHERE id=%s
+
+"""
+
+
+UPDATE_EMAIL_SUGGESTION_STATE = """
+
+UPDATE email_suggestions
+
+SET state=%s, application_id=%s
+
+WHERE id=%s
 
 """

@@ -1,7 +1,10 @@
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
+from uuid import uuid4
 
 from Database.queries import (
+    COUNT_RESUME_REFERENCES,
+    DELETE_RESUME,
     GET_ALL_APPLICATIONS,
     GET_APPLICATION,
     GET_RESUME,
@@ -78,16 +81,39 @@ def update_application(db, application_id, payload):
 
 
 def delete_application(db, application_id):
+    application = db.fetch_one(GET_APPLICATION, (application_id,))
+    if not application:
+        return False
+
     db.execute(DELETE_APPLICATION, (application_id,))
+
+    resume_id = application.get("resume_id")
+    if resume_id is not None:
+        _delete_resume_if_unused(db, resume_id)
+    return True
+
+
+def _delete_resume_if_unused(db, resume_id):
+    # Resumes can be shared by several applications/drafts; only remove orphans.
+    references = db.fetch_one(COUNT_RESUME_REFERENCES, (resume_id, resume_id))
+    if references and references["total"]:
+        return
+
+    resume = db.fetch_one(GET_RESUME, (resume_id,))
+    db.execute(DELETE_RESUME, (resume_id,))
+
+    filepath = resume.get("filepath") if resume else None
+    if filepath:
+        path = Path(filepath)
+        # Only delete files the app itself stored under storage/.
+        if path.resolve().is_relative_to(Path("storage").resolve()):
+            path.unlink(missing_ok=True)
 
 
 def create_application(db, payload, filename=None, file_bytes=None, file_type=None):
     resume_id = None
     if file_bytes is not None:
-        RESUME_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-        timestamp = date.today().strftime("%Y%m%d")
-        destination = RESUME_UPLOAD_DIR / f"{timestamp}_{filename}"
-        destination.write_bytes(file_bytes)
+        destination = _store_resume_file(filename, file_bytes)
         resume = db.execute_returning(
             INSERT_RESUME, (filename, str(destination), file_type, None)
         )
@@ -114,11 +140,18 @@ def create_application(db, payload, filename=None, file_bytes=None, file_type=No
     return get_application(db, created["id"])
 
 
-def attach_resume(db, application_id, filename, file_bytes, file_type):
+def _store_resume_file(filename, file_bytes):
+    # Many CVs share the same display name (e.g. "Emmanuel Valenciano CV.pdf"), so the file on
+    # disk gets a unique prefix; the original name is kept in the DB for downloads.
     RESUME_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    safe_name = f"{application_id}_{filename}"
-    destination = RESUME_UPLOAD_DIR / safe_name
+    stamp = datetime.now().strftime("%Y%m%d%H%M%S")
+    destination = RESUME_UPLOAD_DIR / f"{stamp}_{uuid4().hex[:8]}_{Path(filename).name}"
     destination.write_bytes(file_bytes)
+    return destination
+
+
+def attach_resume(db, application_id, filename, file_bytes, file_type):
+    destination = _store_resume_file(filename, file_bytes)
 
     resume = db.execute_returning(
         INSERT_RESUME, (filename, str(destination), file_type, None)

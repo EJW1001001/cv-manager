@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class DocumentsOut(BaseModel):
@@ -19,8 +19,8 @@ class DocumentPreviewRequest(BaseModel):
 
 
 class GenerateRequest(BaseModel):
-    job_description: str
-    admissibility_percent: int = 30
+    job_description: str = Field(min_length=1)
+    admissibility_percent: int = Field(default=30, ge=0, le=100)
     discard_draft_id: int | None = None
 
 
@@ -52,7 +52,24 @@ class JobStatusOut(BaseModel):
     status: str
     draft_id: int | None = None
     error: str | None = None
+    started_at: float | None = None
+    time_limit_seconds: float | None = None
 
 
 class JobCreated(BaseModel):
     job_id: str
+
+
+class PromptOut(BaseModel):
+    key: str
+    label: str
+    description: str
+    placeholders: list[str]
+    content: str
+    default: str
+    output_format: str
+    is_custom: bool
+
+
+class PromptsUpdate(BaseModel):
+    prompts: dict[str, str | None]

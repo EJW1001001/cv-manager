@@ -7,6 +7,7 @@ from pypdf import PdfReader
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 BUNDLED_TECTONIC = PROJECT_ROOT / "bin" / "tectonic"
+WINDOWS_BUNDLED_TECTONIC = PROJECT_ROOT / "bin" / "tectonic.exe"
 COMPILE_TIMEOUT = 90
 
 
@@ -18,8 +19,9 @@ def _tectonic_path():
     system_path = shutil.which("tectonic")
     if system_path:
         return system_path
-    if BUNDLED_TECTONIC.exists():
-        return str(BUNDLED_TECTONIC)
+    for bundled_path in (BUNDLED_TECTONIC, WINDOWS_BUNDLED_TECTONIC):
+        if bundled_path.exists():
+            return str(bundled_path)
     raise LatexCompileError(
         "Tectonic (LaTeX engine) was not found on PATH or at bin/tectonic."
     )

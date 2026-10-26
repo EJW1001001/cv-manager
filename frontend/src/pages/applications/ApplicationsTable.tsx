@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react'
-import { ArrowDownAZ, ArrowUpAZ, Search } from 'lucide-react'
+import { ArrowDownAZ, ArrowUpAZ, CalendarDays, ChevronDown, Loader2, Search, Trash2 } from 'lucide-react'
 
 import type { Application } from '../../types/application'
+import { useDeleteApplication } from '../../api/applications'
 import { statusColors, scoreColor } from '../../theme/tokens'
 import { avatarColor, initials } from '../../utils/avatar'
+import ApplicationEditor from './ApplicationEditor'
 
 type SortKey = 'company' | 'status' | 'date_sent' | 'ats_score'
 
@@ -17,19 +19,27 @@ interface ApplicationsTableProps {
   applications: Application[]
   search: string
   onSearchChange: (value: string) => void
-  selectedId: number | null
-  onSelect: (id: number) => void
+  expandedIds: Set<number>
+  onToggle: (id: number) => void
+  onDeleted: (id: number) => void
 }
 
 export default function ApplicationsTable({
   applications,
   search,
   onSearchChange,
-  selectedId,
-  onSelect,
+  expandedIds,
+  onToggle,
+  onDeleted,
 }: ApplicationsTableProps) {
   const [sortKey, setSortKey] = useState<SortKey>('date_sent')
   const [sortDesc, setSortDesc] = useState(true)
+  const deleteMutation = useDeleteApplication()
+
+  function handleDelete(app: Application) {
+    if (!window.confirm(`Delete the application for ${app.company || 'this job'}? This cannot be undone.`)) return
+    deleteMutation.mutate(app.id, { onSuccess: () => onDeleted(app.id) })
+  }
 
   const filtered = useMemo(() => {
     const text = search.toLowerCase().trim()
@@ -54,9 +64,9 @@ export default function ApplicationsTable({
   }, [filtered, sortKey, sortDesc])
 
   return (
-    <div className="flex h-full flex-col rounded-2xl border border-border bg-card shadow-sm">
-      <div className="flex flex-col gap-3 border-b border-border p-4">
-        <div className="relative">
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-border bg-card p-3 shadow-sm">
+        <div className="relative min-w-[220px] flex-1">
           <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-text-secondary" />
           <input
             value={search}
@@ -79,7 +89,6 @@ export default function ApplicationsTable({
               {option.label}
             </button>
           ))}
-          <div className="flex-1" />
           <button
             type="button"
             onClick={() => setSortDesc((d) => !d)}
@@ -91,46 +100,84 @@ export default function ApplicationsTable({
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-2">
-        {sorted.length === 0 ? (
-          <div className="px-3 py-10 text-center text-sm text-text-secondary">No applications found.</div>
-        ) : (
-          <div className="flex flex-col gap-1">
-            {sorted.map((app) => (
-              <button
-                key={app.id}
-                type="button"
-                onClick={() => onSelect(app.id)}
-                className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ${
-                  selectedId === app.id ? 'bg-hover ring-1 ring-btn-primary/30' : 'hover:bg-bg-main'
-                }`}
-              >
+      {sorted.length === 0 ? (
+        <div className="rounded-2xl border border-border bg-card px-3 py-10 text-center text-sm text-text-secondary shadow-sm">
+          No applications found.
+        </div>
+      ) : (
+        sorted.map((app) => {
+          const open = expandedIds.has(app.id)
+          return (
+            <div
+              key={app.id}
+              id={`application-${app.id}`}
+              className={`overflow-hidden rounded-2xl border bg-card shadow-sm transition-colors ${
+                open ? 'border-btn-primary/40' : 'border-border'
+              }`}
+            >
+              <div className="flex items-center gap-4 px-5 py-4">
                 <div
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-sm font-bold text-white"
                   style={{ backgroundColor: avatarColor(app.company || app.job || '?') }}
                 >
                   {initials(app.company || app.job)}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-sm font-semibold text-text-primary">{app.company || 'Untitled'}</div>
-                  <div className="truncate text-xs text-text-secondary">{app.job || 'No title'}</div>
+                  <div className="truncate text-base font-bold text-text-primary">{app.company || 'Untitled'}</div>
+                  <div className="truncate text-sm text-text-secondary">{app.job || 'No title'}</div>
                 </div>
-                <div className="flex shrink-0 flex-col items-end gap-1">
-                  <span
-                    className="rounded-full px-2 py-0.5 text-[10px] font-bold text-white"
-                    style={{ backgroundColor: statusColors[app.status] ?? statusColors.Unknown }}
-                  >
-                    {app.status}
-                  </span>
-                  <span className="text-[11px] font-bold" style={{ color: scoreColor(app.ats_score ?? 0) }}>
-                    ATS {app.ats_score ?? '—'}
-                  </span>
-                </div>
+                {app.date_sent ? (
+                  <div className="hidden shrink-0 items-center gap-1.5 text-xs text-text-secondary sm:flex">
+                    <CalendarDays size={13} />
+                    {app.date_sent}
+                  </div>
+                ) : null}
+                <span
+                  className="shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold text-white"
+                  style={{ backgroundColor: statusColors[app.status] ?? statusColors.Unknown }}
+                >
+                  {app.status}
+                </span>
+                <span
+                  className="w-14 shrink-0 text-right text-sm font-bold"
+                  style={{ color: scoreColor(app.ats_score ?? 0) }}
+                >
+                  ATS {app.ats_score ?? '—'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleDelete(app)}
+                  disabled={deleteMutation.isPending && deleteMutation.variables === app.id}
+                  title="Delete application"
+                  className="shrink-0 rounded-full p-2 text-text-secondary transition-colors hover:bg-error/10 hover:text-error disabled:opacity-50"
+                >
+                  {deleteMutation.isPending && deleteMutation.variables === app.id ? (
+                    <Loader2 size={16} className="animate-spin" />
+                  ) : (
+                    <Trash2 size={16} />
+                  )}
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => onToggle(app.id)}
+                aria-expanded={open}
+                className="flex w-full items-center justify-center gap-1.5 border-t border-border py-2 text-xs font-bold text-text-secondary transition-colors hover:bg-bg-main hover:text-btn-primary"
+              >
+                {open ? 'Hide description' : 'Show description'}
+                <ChevronDown size={14} className={`transition-transform ${open ? 'rotate-180' : ''}`} />
               </button>
-            ))}
-          </div>
-        )}
-      </div>
+
+              {open ? (
+                <div className="border-t border-border">
+                  <ApplicationEditor application={app} onDeleted={() => onDeleted(app.id)} />
+                </div>
+              ) : null}
+            </div>
+          )
+        })
+      )}
     </div>
   )
 }

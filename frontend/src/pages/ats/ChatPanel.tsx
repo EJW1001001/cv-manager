@@ -1,29 +1,51 @@
-import { useEffect, useRef, useState } from 'react'
-import { MessageSquareText, SendHorizontal, Sparkles } from 'lucide-react'
+import { useCallback, useEffect, useRef } from 'react'
+import { MessageSquareText, Mic, MicOff, SendHorizontal, Sparkles, Square } from 'lucide-react'
 
 import type { DraftMessage } from '../../types/ats'
+import { usePersistentState } from '../../utils/usePersistentState'
+import { useSpeechLang, useSpeechToText } from './useSpeechToText'
 
 interface ChatPanelProps {
   messages: DraftMessage[]
   disabled: boolean
   sending: boolean
   onSend: (instruction: string) => void
+  onStop?: () => void
 }
 
-export default function ChatPanel({ messages, disabled, sending, onSend }: ChatPanelProps) {
-  const [text, setText] = useState('')
+export default function ChatPanel({ messages, disabled, sending, onSend, onStop }: ChatPanelProps) {
+  const [text, setText] = usePersistentState('ats.chatInput', '')
   const logRef = useRef<HTMLDivElement>(null)
+  const { lang, setLang } = useSpeechLang()
+
+  const appendTranscript = useCallback((transcript: string) => {
+    setText((prev) => (prev.trim() ? `${prev.trimEnd()} ${transcript}` : transcript))
+  }, [setText])
+
+  const speech = useSpeechToText({ lang, onFinal: appendTranscript })
+  const { cancel: cancelSpeech } = speech
 
   useEffect(() => {
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight
   }, [messages])
 
+  useEffect(() => {
+    if (disabled) cancelSpeech()
+  }, [disabled, cancelSpeech])
+
   function handleSend() {
     const instruction = text.trim()
     if (!instruction || disabled) return
+    cancelSpeech()
     onSend(instruction)
     setText('')
   }
+
+  const micTitle = !speech.supported
+    ? 'Voice dictation is not supported in this browser — use Chrome or Edge'
+    : speech.listening
+      ? 'Stop dictation'
+      : `Dictate an instruction (${lang === 'es-CR' ? 'Spanish' : 'English'})`
 
   return (
     <div className="flex min-h-[240px] flex-1 flex-col rounded-2xl border border-border bg-card p-4 shadow-sm">
@@ -59,6 +81,19 @@ export default function ChatPanel({ messages, disabled, sending, onSend }: ChatP
         )}
       </div>
 
+      {speech.listening || speech.error ? (
+        <div className="mt-2 flex items-center gap-2 px-1 text-xs">
+          {speech.listening ? (
+            <>
+              <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-error" />
+              <span className="truncate italic text-text-secondary">{speech.interim || 'Listening…'}</span>
+            </>
+          ) : (
+            <span className="text-error">{speech.error}</span>
+          )}
+        </div>
+      ) : null}
+
       <div className="mt-3 flex gap-2">
         <input
           value={text}
@@ -70,12 +105,51 @@ export default function ChatPanel({ messages, disabled, sending, onSend }: ChatP
         />
         <button
           type="button"
-          onClick={handleSend}
-          disabled={disabled || !text.trim()}
-          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-btn-primary text-white shadow-sm hover:bg-btn-hover disabled:opacity-50"
+          onClick={() => setLang(lang === 'es-CR' ? 'en-US' : 'es-CR')}
+          disabled={!speech.supported || speech.listening}
+          title={`Dictation language: ${lang === 'es-CR' ? 'Spanish (Costa Rica)' : 'English (US)'} — click to switch`}
+          aria-label="Toggle dictation language"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-border bg-card text-xs font-bold text-text-secondary shadow-sm hover:text-btn-primary disabled:opacity-50"
         >
-          <SendHorizontal size={16} />
+          {lang === 'es-CR' ? 'ES' : 'EN'}
         </button>
+        <button
+          type="button"
+          onClick={() => speech.supported && speech.toggle()}
+          disabled={speech.supported && disabled && !speech.listening}
+          aria-disabled={!speech.supported}
+          title={micTitle}
+          aria-label={micTitle}
+          aria-pressed={speech.listening}
+          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full shadow-sm disabled:opacity-50 ${
+            !speech.supported
+              ? 'cursor-not-allowed border border-border bg-card text-text-secondary opacity-50'
+              : speech.listening
+                ? 'animate-pulse bg-error text-white'
+                : 'border border-border bg-card text-text-secondary hover:text-btn-primary'
+          }`}
+        >
+          {!speech.supported ? <MicOff size={16} /> : speech.listening ? <Square size={14} fill="currentColor" /> : <Mic size={16} />}
+        </button>
+        {sending && onStop ? (
+          <button
+            type="button"
+            onClick={onStop}
+            title="Stop the agent"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-error text-white shadow-sm hover:opacity-90"
+          >
+            <Square size={14} fill="currentColor" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={handleSend}
+            disabled={disabled || !text.trim()}
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-btn-primary text-white shadow-sm hover:bg-btn-hover disabled:opacity-50"
+          >
+            <SendHorizontal size={16} />
+          </button>
+        )}
       </div>
     </div>
   )

@@ -7,6 +7,8 @@ import ApplicationsPage from './pages/applications/ApplicationsPage'
 import AddApplicationPage from './pages/add-application/AddApplicationPage'
 import ProfilePage from './pages/profile/ProfilePage'
 import AtsPage from './pages/ats/AtsPage'
+import JobSitesPage from './pages/job-sites/JobSitesPage'
+import InboxPage from './pages/inbox/InboxPage'
 
 const queryClient = new QueryClient()
 
@@ -21,6 +23,8 @@ function App() {
             <Route path="applications/new" element={<AddApplicationPage />} />
             <Route path="profile" element={<ProfilePage />} />
             <Route path="ats" element={<AtsPage />} />
+            <Route path="job-sites" element={<JobSitesPage />} />
+            <Route path="inbox" element={<InboxPage />} />
           </Route>
         </Routes>
       </BrowserRouter>

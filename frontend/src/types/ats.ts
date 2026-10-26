@@ -42,12 +42,25 @@ export interface Draft {
 }
 
 export interface JobStatus {
-  status: 'running' | 'succeeded' | 'failed'
+  status: 'running' | 'succeeded' | 'failed' | 'cancelled'
   draft_id: number | null
   error: string | null
+  started_at: number | null
+  time_limit_seconds: number | null
 }
 
 export interface Documents {
   base_document: string
   characteristics_document: string
+}
+
+export interface SystemPrompt {
+  key: string
+  label: string
+  description: string
+  placeholders: string[]
+  content: string
+  default: string
+  output_format: string
+  is_custom: boolean
 }

@@ -1,22 +1,77 @@
 import threading
+import time
 import uuid
 
+from ai import cancellation
+
 _jobs: dict[str, dict] = {}
+_stop_events: dict[str, threading.Event] = {}
 
 
-def start_job(fn, *args, **kwargs):
+def start_job(fn, *args, time_limit=None, **kwargs):
     job_id = str(uuid.uuid4())
-    _jobs[job_id] = {"status": "running", "result": None, "error": None}
+    stop_event = threading.Event()
+    _stop_events[job_id] = stop_event
+    _jobs[job_id] = {
+        "status": "running",
+        "result": None,
+        "error": None,
+        "started_at": time.time(),
+        "time_limit": time_limit,
+    }
+
+    timer = None
+    if time_limit is not None:
+        timer = threading.Timer(time_limit, _expire_job, args=(job_id, time_limit))
+        timer.daemon = True
+        timer.start()
 
     def target():
+        cancellation.bind(stop_event)
         try:
             result = fn(*args, **kwargs)
-            _jobs[job_id] = {"status": "succeeded", "result": result, "error": None}
+            outcome = {"status": "succeeded", "result": result, "error": None}
+        except cancellation.Cancelled:
+            outcome = {"status": "cancelled", "result": None, "error": None}
         except Exception as error:
-            _jobs[job_id] = {"status": "failed", "result": None, "error": str(error)}
+            outcome = {"status": "failed", "result": None, "error": str(error)}
+        finally:
+            if timer is not None:
+                timer.cancel()
+            _stop_events.pop(job_id, None)
+        # A job the user stopped or that timed out keeps that outcome even if it finished meanwhile.
+        if _jobs[job_id]["status"] == "running":
+            _jobs[job_id] = {**_jobs[job_id], **outcome}
 
     threading.Thread(target=target, daemon=True).start()
     return job_id
+
+
+def _expire_job(job_id, time_limit):
+    job = _jobs.get(job_id)
+    if not job or job["status"] != "running":
+        return
+    stop_event = _stop_events.get(job_id)
+    if stop_event is not None:
+        stop_event.set()
+    minutes = round(time_limit / 60)
+    _jobs[job_id] = {
+        **job,
+        "status": "failed",
+        "error": f"Stopped: the task exceeded the {minutes}-minute time limit. Nothing was saved — please try again.",
+    }
+
+
+def cancel_job(job_id):
+    job = _jobs.get(job_id)
+    if not job:
+        return False
+    if job["status"] == "running":
+        stop_event = _stop_events.get(job_id)
+        if stop_event is not None:
+            stop_event.set()
+        _jobs[job_id] = {**job, "status": "cancelled", "result": None, "error": None}
+    return True
 
 
 def get_job(job_id):
