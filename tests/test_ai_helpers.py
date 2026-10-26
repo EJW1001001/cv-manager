@@ -78,7 +78,7 @@ def test_compile_latex_copies_produced_pdf(monkeypatch, tmp_path):
     monkeypatch.setattr(latex_compiler, "_tectonic_path", lambda: "tectonic")
 
     def fake_run(cmd, cwd, **kwargs):
-        (tmp_path / "seen.tex").write_text(open(cmd[1], encoding="utf-8").read(), encoding="utf-8")
+        (tmp_path / "seen.tex").write_text(latex_compiler.Path(cmd[1]).read_text(encoding="utf-8"), encoding="utf-8")
         (latex_compiler.Path(cwd) / "resume.pdf").write_bytes(b"%PDF-fake")
         return subprocess.CompletedProcess(cmd, 0, "", "")
 

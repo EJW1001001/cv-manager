@@ -196,7 +196,7 @@ def test_profile_prefers_real_file(fake_profile, example_profile):
 
 
 def test_profile_missing_everything_is_a_clear_error():
-    with pytest.raises(profile_service.ProfileError, match="profile.example.json"):
+    with pytest.raises(profile_service.ProfileError, match=r"profile\.example\.json"):
         profile_service.get_profile()
     assert profile_service.full_name() == ""
 
