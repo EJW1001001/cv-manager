@@ -457,13 +457,23 @@ class Database:
 
     @staticmethod
     def _sqlite_params(params: Params) -> tuple | None:
-        """Serialise psycopg ``Json``/``Jsonb`` wrappers to JSON text for SQLite."""
+        """Convert parameters SQLite cannot store natively.
+
+        * psycopg ``Json``/``Jsonb`` wrappers become JSON text.
+        * ``date``/``datetime`` become ISO text explicitly: sqlite3's implicit date
+          adapter is deprecated since Python 3.12. The format is the one the old
+          adapter produced, so existing databases keep working.
+        """
         if params is None:
             return None
         converted = []
         for value in params:
             if hasattr(value, 'obj') and value.__class__.__name__ in {'Json', 'Jsonb'}:
                 converted.append(json.dumps(value.obj))
+            elif isinstance(value, datetime):
+                converted.append(value.isoformat(" "))
+            elif isinstance(value, date):
+                converted.append(value.isoformat())
             else:
                 converted.append(value)
         return tuple(converted)
