@@ -7,8 +7,6 @@ from datetime import date, timedelta
 import pytest
 
 from ai import cancellation
-from Database.database import Database
-from tests.conftest import UNREACHABLE_PG
 from backend.app.schemas.application import ApplicationCreate, ApplicationUpdate
 from backend.app.services import (
     application_assistant,
@@ -19,7 +17,8 @@ from backend.app.services import (
     job_runner,
     profile_service,
 )
-from tests.conftest import make_application
+from Database.database import Database
+from tests.conftest import UNREACHABLE_PG, make_application
 
 # --- application_service -----------------------------------------------------
 
