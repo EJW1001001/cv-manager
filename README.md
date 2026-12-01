@@ -55,7 +55,8 @@ errors to HTTP codes, services hold the business rules, `Database/` owns all SQL
 `ai/` wraps every external tool. Resume generation and inbox sync take minutes, so they
 run as background jobs that the frontend polls. See
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the data model, sequence diagrams and
-design decisions.
+design decisions. A Spanish code-reading guide is in
+[docs/GUIA_DE_LECTURA.md](docs/GUIA_DE_LECTURA.md).
 
 ## Setup
 
@@ -220,7 +221,7 @@ cv-manager/
 ├── storage/               # prompts.json + *.example.* templates (your real CV files are git-ignored)
 ├── launcher/              # Windows start/stop scripts and shortcut installer
 ├── tests/                 # pytest suite
-└── docs/ARCHITECTURE.md
+└── docs/                  # ARCHITECTURE.md, GUIA_DE_LECTURA.md
 ```
 
 ## Known limitations and roadmap
