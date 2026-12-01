@@ -1,3 +1,4 @@
+
 """``/api/dashboard`` route: KPIs and chart data computed from all applications."""
 
 from fastapi import APIRouter, Depends

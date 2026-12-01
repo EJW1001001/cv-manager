@@ -4,7 +4,6 @@ import { useQueryClient } from '@tanstack/react-query'
 import { Download, Eye, FileText, FileType2, Sparkles, Square, Trash2, UserPlus } from 'lucide-react'
 
 import {
-  draftDocxUrl,
   draftPdfUrl,
   useCancelJob,
   useDiscardDraft,
@@ -218,7 +217,7 @@ export default function GeneratorTab() {
 
   return (
     <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1fr_440px]">
-      <div className="flex min-h-0 flex-col gap-3">
+      <div className="flex min-h-0 min-w-0 flex-col gap-3">
         <div className="rounded-2xl border border-border bg-card p-4 shadow-sm">
           <div className="mb-2 flex items-center gap-2 text-[13px] font-bold uppercase tracking-wide text-text-secondary">
             <FileText size={14} strokeWidth={2.5} />
@@ -332,15 +331,6 @@ export default function GeneratorTab() {
             >
               <Download size={13} />
               PDF
-            </a>
-            <a
-              href={draft ? draftDocxUrl(draft.id) : undefined}
-              download={draft ? `${(draft.resume_json.company || 'resume').replace(/\s+/g, '_')}_resume.docx` : undefined}
-              aria-disabled={!resultsReady}
-              className={`flex items-center gap-1.5 rounded-full bg-bg-main px-3 py-2 text-xs font-bold text-text-primary hover:bg-hover hover:text-btn-primary ${!resultsReady ? 'pointer-events-none opacity-40' : ''}`}
-            >
-              <Download size={13} />
-              DOCX
             </a>
           </div>
         </div>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { MessageSquareText, Mic, MicOff, SendHorizontal, Sparkles, Square } from 'lucide-react'
 
 import type { DraftMessage } from '../../types/ats'
@@ -16,6 +16,7 @@ interface ChatPanelProps {
 export default function ChatPanel({ messages, disabled, sending, onSend, onStop }: ChatPanelProps) {
   const [text, setText] = usePersistentState('ats.chatInput', '')
   const logRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
   const { lang, setLang } = useSpeechLang()
 
   const appendTranscript = useCallback((transcript: string) => {
@@ -28,6 +29,15 @@ export default function ChatPanel({ messages, disabled, sending, onSend, onStop 
   useEffect(() => {
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight
   }, [messages])
+
+  // Grow the input with its content (up to its max height) and show the newest text.
+  useLayoutEffect(() => {
+    const input = inputRef.current
+    if (!input) return
+    input.style.height = 'auto'
+    input.style.height = `${input.scrollHeight + input.offsetHeight - input.clientHeight}px`
+    if (speech.listening) input.scrollTop = input.scrollHeight
+  }, [text, speech.listening])
 
   useEffect(() => {
     if (disabled) cancelSpeech()
@@ -54,7 +64,7 @@ export default function ChatPanel({ messages, disabled, sending, onSend, onStop 
         Chat — ask for changes
       </div>
 
-      <div ref={logRef} className="flex-1 overflow-y-auto rounded-xl bg-bg-main p-3 text-sm">
+      <div ref={logRef} className="min-h-0 flex-1 overflow-y-autorounded-xl bg-bg-main p-3 text-sm">
         {messages.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-text-secondary">
             <Sparkles size={20} className="text-btn-primary/50" />
@@ -65,7 +75,7 @@ export default function ChatPanel({ messages, disabled, sending, onSend, onStop 
             {messages.map((message) => (
               <div
                 key={message.id}
-                className={`max-w-[85%] rounded-xl px-3 py-2 ${
+                className={`max-w-[85%] whitespace-pre-wrap break-words rounded-xl px-3 py-2 ${
                   message.role === 'user' ? 'ml-auto bg-btn-primary text-white' : 'bg-card text-text-primary shadow-sm'
                 }`}
               >
@@ -82,11 +92,14 @@ export default function ChatPanel({ messages, disabled, sending, onSend, onStop 
       </div>
 
       {speech.listening || speech.error ? (
-        <div className="mt-2 flex items-center gap-2 px-1 text-xs">
+        <div className="mt-2 flex items-start gap-2 px-1 text-xs">
           {speech.listening ? (
             <>
-              <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-error" />
-              <span className="truncate italic text-text-secondary">{speech.interim || 'Listening…'}</span>
+              <span className="mt-1 h-2 w-2 shrink-0 animate-pulse rounded-full bg-error" />
+              {/* Reversed column keeps the latest words visible once the text scrolls. */}
+              <div className="flex max-h-16 min-w-0 flex-1 flex-col-reverse overflow-y-auto">
+                <span className="break-words italic text-text-secondary">{speech.interim || 'Listening…'}</span>
+              </div>
             </>
           ) : (
             <span className="text-error">{speech.error}</span>
@@ -94,14 +107,21 @@ export default function ChatPanel({ messages, disabled, sending, onSend, onStop 
         </div>
       ) : null}
 
-      <div className="mt-3 flex gap-2">
-        <input
+      <div className="mt-3 flex items-end gap-2">
+        <textarea
+          ref={inputRef}
+          rows={1}
           value={text}
           onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && handleSend()}
+          onKeyDown={(e) => {
+            // Shift+Enter inserts a line break; Enter alone sends.
+            if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return
+            e.preventDefault()
+            handleSend()
+          }}
           disabled={disabled}
           placeholder='e.g. "Make the experience more technical"'
-          className="flex-1 rounded-full border border-transparent bg-bg-main px-4 py-2.5 text-sm outline-none transition-colors focus:border-btn-primary focus:bg-card disabled:opacity-60"
+          className="max-h-32 min-h-10 min-w-0 flex-1 resize-none rounded-2xl border border-transparent bg-bg-main px-4 py-2 text-sm leading-5 outline-none transition-colors focus:border-btn-primary focus:bg-card disabled:opacity-60"
         />
         <button
           type="button"

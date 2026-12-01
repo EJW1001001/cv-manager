@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { Briefcase, Clock, Gauge, PlusCircle, Target } from 'lucide-react'
+import { Briefcase, Gauge, PlusCircle, Target } from 'lucide-react'
 
 import { useDashboardOverview } from '../../api/dashboard'
 import { colors } from '../../theme/tokens'
@@ -52,11 +52,10 @@ export default function DashboardPage() {
     <div className="flex flex-col gap-5">
       <h1 className="text-2xl font-bold">Dashboard</h1>
 
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <KpiCard title="Total Applications" value={String(data.kpis.total_applications)} accent={colors.btnHover} icon={Briefcase} />
         <KpiCard title="Average ATS" value={String(data.kpis.avg_ats_score)} accent={colors.success} icon={Gauge} />
         <KpiCard title="Keyword Match" value={`${data.kpis.avg_keyword_match}%`} accent={colors.warning} icon={Target} />
-        <KpiCard title="Avg Response" value={`${data.kpis.avg_response_days} Days`} accent={colors.info} icon={Clock} />
       </div>
 
       <div>

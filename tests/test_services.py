@@ -2,11 +2,13 @@
 
 import threading
 import time
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
 from ai import cancellation
+from Database.database import Database
+from tests.conftest import UNREACHABLE_PG
 from backend.app.schemas.application import ApplicationCreate, ApplicationUpdate
 from backend.app.services import (
     application_assistant,
@@ -87,14 +89,15 @@ def test_list_normalizes_legacy_nulls(db):
 def test_dashboard_empty(db):
     overview = dashboard_service.get_dashboard_overview(db)
     assert overview["kpis"] == {
-        "total_applications": 0, "avg_ats_score": 0.0, "avg_keyword_match": 0.0, "avg_response_days": 0.0,
+        "total_applications": 0, "avg_ats_score": 0.0, "avg_keyword_match": 0.0,
     }
     assert overview["pipeline"] == []
 
 
 def test_dashboard_aggregates(db):
     rows = [
-        ("A", "In Progress", "2026-09-01", None, 80, 50),
+        ("A", "Interview", "2026-09-01", None, 80, 50),
+        ("D", "In Progress", None, None, 40, 20),
         ("B", "Rejected", "2026-09-15", "2026-09-25", 60, 70),
         ("C", "Rejected", "2026-10-01", "2026-10-21", None, 90),
     ]
@@ -105,17 +108,16 @@ def test_dashboard_aggregates(db):
             (company, "Dev", status, sent, closed, ats, keyword),
         )
     overview = dashboard_service.get_dashboard_overview(db)
-    assert overview["kpis"]["total_applications"] == 3
-    assert overview["kpis"]["avg_ats_score"] == 70.0  # NULL score ignored
-    assert overview["kpis"]["avg_keyword_match"] == 70.0
-    assert overview["kpis"]["avg_response_days"] == 15.0
+    assert overview["kpis"]["total_applications"] == 4
+    assert overview["kpis"]["avg_ats_score"] == 40.0  # In Progress only
+    assert overview["kpis"]["avg_keyword_match"] == 20.0
     assert overview["trends"]["applications_per_month"] == [
         {"month": "Sep 2026", "count": 2}, {"month": "Oct 2026", "count": 1},
     ]
     assert {item["status"]: item["count"] for item in overview["trends"]["status_breakdown"]} == {
-        "In Progress": 1, "Rejected": 2,
+        "Interview": 1, "In Progress": 1, "Rejected": 2,
     }
-    assert [item["company"] for item in overview["top_opportunities"]["by_keyword_match"]] == ["C", "B", "A"]
+    assert [item["company"] for item in overview["top_opportunities"]["by_keyword_match"]] == ["C", "B", "A", "D"]
 
 
 # --- application_assistant ---------------------------------------------------
@@ -185,26 +187,76 @@ def test_analyze_uses_uploaded_cv(monkeypatch):
 # --- profile_service ---------------------------------------------------------
 
 
-def test_profile_falls_back_to_example(example_profile):
-    profile = profile_service.get_profile()
-    assert profile["personal_information"]["full_name"] == ""
-    assert profile_service.full_name() == ""
+def test_profile_falls_back_to_example_without_storing_it(db, example_profile):
+    assert profile_service.load_profile(db)["personal_information"]["full_name"] == ""
+    assert profile_service.full_name(db) == ""
+    assert db.fetch_one("SELECT data FROM profile WHERE id=1") is None
 
 
-def test_profile_prefers_real_file(fake_profile, example_profile):
-    assert profile_service.full_name() == "Jane Doe"
+def test_profile_imports_real_file_once(db, fake_profile, example_profile):
+    assert profile_service.full_name(db) == "Jane Doe"
+    fake_profile.unlink()
+    assert profile_service.full_name(db) == "Jane Doe"
 
 
-def test_profile_missing_everything_is_a_clear_error():
+def test_profile_edits_persist_with_titles_and_order(db, fake_profile, tmp_path):
+    sections = profile_service.get_sections(db)
+    fields = sections[0]["fields"]
+    fields[0]["label"] = "Nombre completo"
+    fields.reverse()
+    profile_service.save_sections(db, sections)
+    db.close()
+
+    reopened = Database(**UNREACHABLE_PG, sqlite_path=str(tmp_path / "test.sqlite3"))
+    stored = profile_service.get_sections(reopened)[0]["fields"]
+    assert [field["id"] for field in stored] == [field["id"] for field in fields]
+    assert stored[-1]["label"] == "Nombre completo"
+    # Renaming a title does not stop the app from finding the name.
+    assert profile_service.full_name(reopened) == "Jane Doe"
+    reopened.close()
+
+
+def test_profile_languages_keep_their_shape(db, isolated_cwd):
+    (isolated_cwd / "storage" / "profile.json").write_text(
+        '{"languages": [{"language": "Spanish", "level": "Native"}]}', encoding="utf-8"
+    )
+    assert profile_service.load_profile(db) == {"languages": [{"language": "Spanish", "level": "Native"}]}
+
+
+def test_profile_missing_everything_is_a_clear_error(db):
     with pytest.raises(profile_service.ProfileError, match=r"profile\.example\.json"):
-        profile_service.get_profile()
-    assert profile_service.full_name() == ""
+        profile_service.get_sections(db)
+    assert profile_service.full_name(db) == ""
 
 
-def test_profile_invalid_json(isolated_cwd):
+def test_profile_invalid_json(db, isolated_cwd):
     (isolated_cwd / "storage" / "profile.json").write_text("[1, 2]", encoding="utf-8")
     with pytest.raises(profile_service.ProfileError, match="JSON object"):
-        profile_service.get_profile()
+        profile_service.get_sections(db)
+
+
+# --- application expiry ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("status", "age_days", "expected"),
+    [
+        ("In Progress", 46, "Rejected"),
+        ("Pending", 90, "Rejected"),
+        ("In Progress", 45, "In Progress"),
+        ("Interview", 90, "Interview"),
+        ("Accepted", 90, "Accepted"),
+    ],
+)
+def test_stale_applications_expire(db, status, age_days, expected):
+    today = date(2026, 11, 26)
+    db.execute(
+        "INSERT INTO applications(company, status, date_sent) VALUES(%s,%s,%s)",
+        ("Acme", status, today - timedelta(days=age_days)),
+    )
+    application_service.expire_stale_applications(db, today=today)
+    row = db.fetch_one("SELECT status, date_closed FROM applications")
+    assert row["status"] == expected and row["date_closed"] is None
 
 
 # --- ats_service (DeepSeek + LaTeX mocked) -----------------------------------
@@ -239,7 +291,7 @@ def fake_llm(monkeypatch):
     return calls
 
 
-def test_generate_draft_saves_draft_and_docx(db, fake_llm, fake_profile, isolated_cwd):
+def test_generate_draft_saves_draft_and_pdf_path(db, fake_llm, fake_profile, isolated_cwd):
     draft_id = ats_service.generate_draft(db, "Backend job", 30)
     draft = ats_service.get_draft(db, draft_id)
 
@@ -248,13 +300,9 @@ def test_generate_draft_saves_draft_and_docx(db, fake_llm, fake_profile, isolate
     assert draft["resume_latex"] == "\\documentclass{article}"
     assert draft["resume_json"]["personal_information"]["full_name"] == "Jane Doe"
     assert draft["resume_json"]["personal_information"]["location"] == "Springfield, Nowhere"
-    assert (isolated_cwd / draft["docx_path"]).exists()
+    assert "docx_path" not in draft
+    assert draft["pdf_path"].replace("\\", "/").startswith("storage/resumes/draft_")
     assert fake_llm["json"] == ("Backend job", 30)
-
-    from docx import Document
-
-    # Regression: the profile name must already be on the first DOCX.
-    assert Document(draft["docx_path"]).paragraphs[0].text == "Jane Doe"
 
 
 def test_generate_draft_without_profile_keeps_llm_contact_info(db, fake_llm):

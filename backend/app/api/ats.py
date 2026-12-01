@@ -34,13 +34,13 @@ ATS_JOB_TIME_LIMIT_SECONDS = 8 * 60
 
 
 
-def resume_pdf_filename() -> str:
+def resume_pdf_filename(db) -> str:
     """Download name for generated PDFs: "<Full Name> CV.pdf" from the profile.
 
     Previously hard-coded to the author's name; now anyone who clones the repo gets
     their own name (or a neutral fallback when no profile is filled in).
     """
-    name = profile_service.full_name()
+    name = profile_service.full_name(db)
     return f"{name} CV.pdf" if name else "Resume.pdf"
 
 
@@ -175,19 +175,4 @@ def download_pdf(draft_id: int, db=Depends(get_db)):
     if not filepath.exists():
         raise HTTPException(status_code=404, detail="PDF file is missing on disk")
 
-    return FileResponse(filepath, filename=resume_pdf_filename(), content_disposition_type="inline")
-
-
-@router.get("/drafts/{draft_id}/docx")
-def download_docx(draft_id: int, db=Depends(get_db)):
-    """Serve a draft's DOCX, named after the target company."""
-    draft = ats_service.get_draft(db, draft_id)
-    if not draft or not draft.get("docx_path"):
-        raise HTTPException(status_code=404, detail="No DOCX available for this draft")
-
-    filepath = Path(draft["docx_path"])
-    if not filepath.exists():
-        raise HTTPException(status_code=404, detail="DOCX file is missing on disk")
-
-    company = (draft["resume_json"].get("company") or "resume").replace(" ", "_")
-    return FileResponse(filepath, filename=f"{company}_resume.docx", content_disposition_type="inline")
+    return FileResponse(filepath, filename=resume_pdf_filename(db), content_disposition_type="inline")

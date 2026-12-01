@@ -133,8 +133,3 @@ export function useDiscardDraft() {
 export function draftPdfUrl(draftId: number) {
   return `/api/ats/drafts/${draftId}/pdf`
 }
-
-/** URL that serves a draft's DOCX. */
-export function draftDocxUrl(draftId: number) {
-  return `/api/ats/drafts/${draftId}/docx`
-}

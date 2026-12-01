@@ -25,7 +25,7 @@ from psycopg.rows import dict_row
 
 logger = logging.getLogger("uvicorn.error")
 
-DEFAULT_SQLITE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "cv_manager.sqlite3")
+DEFAULT_SQLITE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "storage", "cv_manager.sqlite3")
 
 Params = tuple | list | None
 
@@ -66,7 +66,7 @@ class Database:
             user: Database user. Defaults to ``DB_USER`` or ``postgres``.
             password: Database password. Defaults to ``DB_PASSWORD`` (no default value).
             sqlite_path: SQLite fallback file. Defaults to ``CV_MANAGER_SQLITE_PATH`` or
-                ``cv_manager.sqlite3`` at the repository root.
+                ``storage/cv_manager.sqlite3``.
         """
         load_dotenv()
         self._sqlite_lock = threading.RLock()
@@ -185,6 +185,14 @@ class Database:
             return
 
         self.execute("""
+            CREATE TABLE IF NOT EXISTS profile (
+                id INTEGER PRIMARY KEY,
+                data TEXT NOT NULL,
+                updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+            )
+        """)
+
+        self.execute("""
             CREATE TABLE IF NOT EXISTS resumes (
                 id SERIAL PRIMARY KEY,
                 filename TEXT NOT NULL DEFAULT '',
@@ -256,7 +264,6 @@ class Database:
                 resume_json JSONB NOT NULL,
                 resume_latex TEXT NOT NULL DEFAULT '',
                 pdf_path TEXT NOT NULL DEFAULT '',
-                docx_path TEXT NOT NULL DEFAULT '',
                 resume_id INTEGER REFERENCES resumes(id),
                 created_at TIMESTAMP NOT NULL DEFAULT NOW(),
                 updated_at TIMESTAMP NOT NULL DEFAULT NOW()
@@ -299,6 +306,14 @@ class Database:
 
     def _ensure_sqlite_schema(self) -> None:
         """SQLite version of :meth:`ensure_schema` (no ``ADD COLUMN IF NOT EXISTS`` there)."""
+        self.connection.execute("""
+            CREATE TABLE IF NOT EXISTS profile (
+                id INTEGER PRIMARY KEY,
+                data TEXT NOT NULL,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
         self.connection.execute("""
             CREATE TABLE IF NOT EXISTS resumes (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -358,7 +373,6 @@ class Database:
                 resume_json TEXT NOT NULL,
                 resume_latex TEXT NOT NULL DEFAULT '',
                 pdf_path TEXT NOT NULL DEFAULT '',
-                docx_path TEXT NOT NULL DEFAULT '',
                 resume_id INTEGER REFERENCES resumes(id),
                 created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP

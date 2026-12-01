@@ -9,7 +9,6 @@ class Kpis(BaseModel):
     total_applications: int
     avg_ats_score: float
     avg_keyword_match: float
-    avg_response_days: float
 
 
 class MonthCount(BaseModel):

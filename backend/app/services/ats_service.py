@@ -5,7 +5,7 @@ two independent DeepSeek flows in parallel:
 
 * the LaTeX flow (``deepseek_client.generate_tailored_resume``), which produces the PDF via
   Tectonic, shortens it to one page and scores it against the job description, and
-* the structured-JSON flow (``deepseek_client.generate_resume``), used to render a DOCX.
+* the structured-JSON flow (``deepseek_client.generate_resume``), stored with the draft.
 
 Both functions are run inside :mod:`backend.app.services.job_runner` background jobs, so
 they call :func:`ai.cancellation.check` before saving anything: a stopped or timed-out
@@ -28,7 +28,7 @@ from ai.knowledge_base import (
     save_characteristics_document,
 )
 from ai.latex_compiler import compile_latex
-from ai.resume_renderer import output_paths, render_docx
+from ai.resume_renderer import output_path
 from Database.queries import (
     DELETE_RESUME_DRAFT,
     GET_DRAFT_MESSAGES,
@@ -40,7 +40,7 @@ from Database.queries import (
 
 from . import profile_service
 
-BASE_DOCUMENT_PREVIEW_PDF = "storage/generated_resumes/_base_document_preview.pdf"
+BASE_DOCUMENT_PREVIEW_PDF = "storage/resumes/_base_document_preview.pdf"
 
 T = TypeVar("T")
 U = TypeVar("U")
@@ -56,14 +56,14 @@ def render_base_document_preview(source: str) -> str:
     return BASE_DOCUMENT_PREVIEW_PDF
 
 
-def _load_personal_information() -> dict[str, str]:
+def _load_personal_information(db) -> dict[str, str]:
     """Return contact details from the profile in the resume-JSON shape, or ``{}``.
 
-    These override whatever the LLM extracted, so name/email/phone on the DOCX always
+    These override whatever the LLM extracted, so name/email/phone in the stored resume always
     match the profile exactly.
     """
     try:
-        data = profile_service.load_profile()
+        data = profile_service.load_profile(db)
     except profile_service.ProfileError:
         return {}
 
@@ -114,7 +114,6 @@ def _row_to_draft(db, row: dict[str, Any]) -> dict[str, Any]:
         "resume_json": resume_json,
         "resume_latex": row["resume_latex"] or "",
         "pdf_path": row["pdf_path"] or "",
-        "docx_path": row["docx_path"] or "",
         "ats_score": resume_json.get("ats_score"),
         "messages": messages,
     }
@@ -129,12 +128,12 @@ def get_draft(db, draft_id: int) -> dict[str, Any] | None:
 
 
 def discard_draft(db, draft_id: int) -> None:
-    """Delete a draft (its chat messages cascade). Generated files are left on disk."""
+    """Delete a draft (its chat messages cascade). The PDF is left on disk."""
     db.execute(DELETE_RESUME_DRAFT, (draft_id,))
 
 
 def _run_in_parallel(first: Callable[[], T], second: Callable[[], U]) -> tuple[T, U]:
-    # The JSON (for the .docx) and LaTeX flows are independent DeepSeek calls of several
+    # The JSON and LaTeX flows are independent DeepSeek calls of several
     # minutes each, so run them side by side. Workers inherit the job's stop event.
     event = cancellation.current_event()
 
@@ -173,7 +172,7 @@ def generate_draft(
     characteristics_document = load_characteristics_document()
 
     timestamp = datetime.now().strftime("%Y%m%d%H%M%S")
-    pdf_path, docx_path = output_paths("draft", timestamp)
+    pdf_path = output_path("draft", timestamp)
 
     resume_json, (latex, ats_score, keywords) = _run_in_parallel(
         lambda: deepseek_client.generate_resume(
@@ -186,17 +185,16 @@ def generate_draft(
     resume_json["ats_score"] = ats_score
     resume_json["keywords"] = keywords
 
-    # Stamp the profile's contact details before rendering, so the first DOCX matches
-    # the ones produced by later chat refinements (which start from this saved JSON).
-    personal = _load_personal_information()
+    # Stamp the profile's contact details so they match the ones in later chat refinements
+    # (which start from this saved JSON).
+    personal = _load_personal_information(db)
     if personal.get("full_name"):
         resume_json["personal_information"] = personal
-    render_docx(resume_json, docx_path)
 
     cancellation.check()
     row = db.execute_returning(
         INSERT_RESUME_DRAFT,
-        (job_description, admissibility_percent, Jsonb(resume_json), latex, pdf_path, docx_path, None),
+        (job_description, admissibility_percent, Jsonb(resume_json), latex, pdf_path, None),
     )
     # Only replace the previous draft once the new one exists, so stopping or failing keeps it.
     if discard_draft_id is not None:
@@ -232,7 +230,7 @@ def _refine_draft(db, draft_id: int, instruction: str) -> int:
     characteristics_document = load_characteristics_document()
 
     timestamp = datetime.now().strftime("%Y%m%d%H%M%S")
-    pdf_path, docx_path = output_paths(draft_id, timestamp)
+    pdf_path = output_path(draft_id, timestamp)
 
     (new_resume, _), (new_latex, assistant_message, ats_score, keywords) = _run_in_parallel(
         lambda: deepseek_client.refine_resume(
@@ -244,12 +242,11 @@ def _refine_draft(db, draft_id: int, instruction: str) -> int:
     )
     new_resume["ats_score"] = ats_score
     new_resume["keywords"] = keywords
-    render_docx(new_resume, docx_path)
 
     cancellation.check()
     db.execute(
         UPDATE_RESUME_DRAFT,
-        (job_description, admissibility_percent, Jsonb(new_resume), new_latex, pdf_path, docx_path, None, draft_id),
+        (job_description, admissibility_percent, Jsonb(new_resume), new_latex, pdf_path, None, draft_id),
     )
     db.execute(INSERT_DRAFT_MESSAGE, (draft_id, "assistant", assistant_message))
     return draft_id

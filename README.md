@@ -3,25 +3,25 @@
 CV Manager is a local, single-user job-application assistant. It tracks every
 application in one place, uses the DeepSeek LLM to pre-fill new applications from a
 pasted job posting, generates a one-page resume tailored to each job (LaTeX compiled to
-PDF with Tectonic, plus a DOCX), scores it against the posting like an ATS would, and
+PDF with Tectonic), scores it against the posting like an ATS would, and
 reads your Gmail inbox to suggest status updates such as "interview scheduled" or
 "rejected". A FastAPI backend serves a React + TypeScript dashboard, with PostgreSQL or
 a zero-setup SQLite fallback for storage.
 
 ## Features
 
-- **Dashboard**: KPIs (total, average ATS score, keyword match, response time), applications per month, status breakdown, top opportunities and a sortable pipeline.
+- **Dashboard**: KPIs (total, average ATS score, keyword match of `In Progress` applications), applications per month, status breakdown, top opportunities and a sortable pipeline.
 - **Application tracker**: create, edit and delete applications, attach a resume file and open it inline.
 - **AI "Add Application"**: paste a posting (any language) and optionally drop a CV (PDF/DOCX/JSON/text). DeepSeek fills company, title, cleaned description, skills you have and lack, ATS score, keyword match, interest level and notes for you to review.
 - **Resume Generator**:
   - Generates a tailored LaTeX resume from your template and skills catalogue, compiles it, auto-fixes compile errors and shortens it to one page.
-  - Scores the final PDF text against the posting and produces a DOCX version.
+  - Scores the final PDF text against the posting.
   - Lets you refine the resume by chat (typed or dictated with browser speech-to-text).
   - An "admissibility" slider controls how far the model may go beyond your real skills.
   - Long jobs run in the background and can be stopped at any time.
 - **Editable knowledge base and prompts**: edit the LaTeX template (with PDF preview), the Markdown skills document and every system prompt from the UI. Output-format contracts are locked, so custom prompts cannot break parsing.
 - **Inbox agent**: read-only IMAP scan of recent Gmail messages. A keyword pre-filter keeps unrelated mail away from the LLM. DeepSeek classification produces suggestions you accept or dismiss, and nothing changes without your click.
-- **Resume Viewer** for your profile, and **Job Sites** quick links.
+- **Resume Viewer** to edit, reorder and permanently save your profile, and **Job Sites** quick links.
 - **Windows launcher**: desktop shortcuts that start or stop both servers.
 
 ## Tech stack
@@ -64,7 +64,7 @@ design decisions.
 - **Python 3.11+** (verified with 3.13)
 - **Node.js 20.19+ or 22.12+** (required by Vite 8) and npm
 - **Tectonic**: only needed to compile resumes to PDF (see below). Everything else, including the test suite, works without it.
-- Optional: **PostgreSQL**. Without it the app uses `cv_manager.sqlite3` automatically.
+- Optional: **PostgreSQL**. Without it the app uses `storage/cv_manager.sqlite3` automatically.
 - Optional: a **DeepSeek API key** (AI features) and a **Gmail App Password** (inbox agent).
 
 ### 1. Backend
@@ -96,7 +96,8 @@ cp .env.example .env               # Windows: copy .env.example .env
 
 ### 3. Your profile
 
-Your personal details live in `storage/profile.json`, which is **git-ignored on
+Your profile is edited in the Resume Viewer and stored in the database. It is imported
+once from `storage/profile.json`; later changes to that file are ignored. The file is **git-ignored on
 purpose**. Create it from the template and fill it in:
 
 ```bash
@@ -163,12 +164,12 @@ python -m Database.seed_mock_data --count 40
 
 **Windows shortcut:** run `powershell -ExecutionPolicy Bypass -File launcher\install-shortcuts.ps1`
 once to create "CV Manager" / "Stop CV Manager" desktop shortcuts. They start both
-servers hidden (logs in `logs/`) and open the browser.
+servers hidden and open the browser.
 
 ## Testing
 
 ```bash
-# Backend: 125 tests, ~3 s. No network, API keys, PostgreSQL or Tectonic needed;
+# Backend: 126 tests. No network, API keys, PostgreSQL or Tectonic needed;
 # DeepSeek, Gmail and LaTeX compilation are mocked, and each test runs in a temp dir.
 pytest
 ruff check .
@@ -186,7 +187,7 @@ npm run build       # production build
 | `tests/test_api.py` | Every router through FastAPI `TestClient`, including error mapping and background-job polling |
 | `tests/test_services.py` | Applications, dashboard aggregates, AI assistant sanitising, profile fallback, resume generation/refinement/cancellation, inbox agent, job runner |
 | `tests/test_deepseek_client.py` | HTTP error mapping, token-budget retries, JSON repair, LaTeX fix/shorten loop, ATS score coercion |
-| `tests/test_ai_helpers.py` | Prompt store, knowledge base, Tectonic wrapper, DOCX renderer, Gmail parsing and a fake IMAP session |
+| `tests/test_ai_helpers.py` | Prompt store, knowledge base, Tectonic wrapper, output paths, Gmail parsing and a fake IMAP session |
 | `tests/test_database_*.py` | SQLite fallback, SQL translation, date handling, PostgreSQL rollback |
 
 ## Project structure
@@ -202,14 +203,13 @@ cv-manager/
 ├── Database/
 │   ├── database.py        # PostgreSQL connection with SQLite fallback, schema/migrations
 │   ├── queries.py         # all SQL (PostgreSQL dialect)
-│   ├── models.py          # dataclass mirror of the schema (documentation only)
 │   └── seed_mock_data.py  # demo data CLI
 ├── ai/
 │   ├── deepseek_client.py # LLM client + resume/ATS/inbox workflows
 │   ├── prompts.py         # system prompts and user overrides
 │   ├── latex_compiler.py  # Tectonic wrapper
 │   ├── gmail_client.py    # read-only IMAP client
-│   ├── resume_renderer.py # DOCX rendering, output paths
+│   ├── resume_renderer.py # output paths for generated PDFs
 │   ├── knowledge_base.py  # template / skills document I/O
 │   └── cancellation.py    # cooperative "Stop" for background jobs
 ├── frontend/src/
@@ -230,7 +230,7 @@ cv-manager/
 - **Schema migrations** are idempotent `CREATE/ALTER ... IF NOT EXISTS` statements run at start-up, not a versioned tool such as Alembic.
 - **Gmail** uses IMAP with an App Password rather than OAuth.
 - **LLM output** is validated and clamped but can still be wrong. Review AI-filled fields and generated resumes before sending them.
-- **Resume Viewer** edits are in-memory only. There is no `PUT /api/profile` yet.
+- **Auto-rejection**: `In Progress` / `Pending` applications sent more than 45 days ago become `Rejected` when the list or dashboard loads.
 - **Bundle size**: the frontend ships as one ~800 kB bundle, so route-level code splitting would help.
-- **Generated files** in `storage/generated_resumes/` are never cleaned up, even when a draft is discarded.
+- **Generated PDFs** in `storage/resumes/` (`draft_<id>_<timestamp>.pdf`) are never cleaned up, even when a draft is discarded.
 - **No CI pipeline yet**. A GitHub Actions workflow running the commands in [Testing](#testing) is the natural next step.

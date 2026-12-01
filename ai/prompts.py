@@ -72,8 +72,8 @@ PROMPT_DEFINITIONS = {
         ),
     },
     "generate_resume": {
-        "label": "Generate resume (structured data / DOCX)",
-        "description": "Extracts a structured JSON version of the tailored resume, used to build the DOCX.",
+        "label": "Generate resume (structured data)",
+        "description": "Extracts a structured JSON version of the tailored resume, stored with the draft.",
         "placeholders": ["admissibility"],
         "default": (
             "You are an expert ATS resume writer.\n"
@@ -143,8 +143,8 @@ PROMPT_DEFINITIONS = {
         ),
     },
     "refine_resume": {
-        "label": "Chat edits (structured data / DOCX)",
-        "description": "Applies your chat instructions to the structured JSON resume used for the DOCX.",
+        "label": "Chat edits (structured data)",
+        "description": "Applies your chat instructions to the structured stored JSON resume.",
         "placeholders": ["admissibility"],
         "default": (
             "You are an expert ATS resume writer helping the user edit an existing resume via chat "

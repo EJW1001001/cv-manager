@@ -38,12 +38,12 @@ class DatabaseFallbackTests(unittest.TestCase):
             """
             INSERT INTO resume_drafts(
                 job_description, admissibility_percent, resume_json,
-                resume_latex, pdf_path, docx_path, resume_id
+                resume_latex, pdf_path, resume_id
             )
-            VALUES(%s,%s,%s,%s,%s,%s,%s)
+            VALUES(%s,%s,%s,%s,%s,%s)
             RETURNING id, job_description, resume_json
             """,
-            ("Python 80% role", 30, Jsonb({"ats_score": 85}), "", "", "", None),
+            ("Python 80% role", 30, Jsonb({"ats_score": 85}), "", "", None),
         )
 
         self.assertEqual("Python 80% role", row["job_description"])

@@ -31,7 +31,7 @@ flowchart LR
     end
 
     DB[("Database/<br/>PostgreSQL or SQLite")]
-    Storage[["storage/<br/>.tex, .md, prompts.json,<br/>profile.json, generated files"]]
+    Storage[["storage/<br/>.tex, .md, prompts.json,<br/>profile.json, cv_manager.sqlite3,<br/>resumes/ (uploaded + generated PDFs)"]]
 
     Hooks -- "/api (Vite proxy)" --> Routers
     Services --> DB
@@ -52,7 +52,7 @@ flowchart LR
 | Schemas | `backend/app/schemas/` | Pydantic request/response models, one module per router. Also holds `APPLICATION_STATUSES`. | pydantic |
 | Services | `backend/app/services/` | Business rules: CRUD, dashboard aggregates, resume-generation orchestration, inbox suggestions, profile loading, background jobs. | `Database`, `ai` |
 | Data access | `Database/` | `Database` class (one shared connection) and the SQL strings in `queries.py`. Schema creation/migration on start-up. | psycopg / sqlite3 |
-| Integrations | `ai/` | DeepSeek HTTP client and LLM workflows, prompt store, Tectonic wrapper, Gmail IMAP client, DOCX rendering, knowledge-base file I/O, cooperative cancellation. No FastAPI imports. | requests, imaplib, subprocess, python-docx, pypdf |
+| Integrations | `ai/` | DeepSeek HTTP client and LLM workflows, prompt store, Tectonic wrapper, Gmail IMAP client, output paths, knowledge-base file I/O, cooperative cancellation. No FastAPI imports. | requests, imaplib, subprocess, python-docx, pypdf |
 
 The dependency direction is strictly `api -> services -> (Database | ai)`. The one place a
 router uses `ai` directly is `api/ats.py`, which calls `ai.prompts` for the prompt
@@ -68,14 +68,14 @@ Created and migrated idempotently by `Database.ensure_schema()` on every start-u
 |---|---|---|
 | `applications` | Tracked job applications | `status` is one of `APPLICATION_STATUSES`; `date_closed` is set when moved to Accepted/Rejected. |
 | `resumes` | Uploaded resume files | File stored under `storage/resumes/`; only path and name in the DB (`file_data` is a legacy column). Deleted when no application/draft references it. |
-| `resume_drafts` | Generated tailored resumes | `resume_json` (JSONB / TEXT on SQLite), `resume_latex`, paths to the PDF/DOCX in `storage/generated_resumes/`. |
+| `resume_drafts` | Generated tailored resumes | `resume_json` (JSONB / TEXT on SQLite), `resume_latex`, path to the PDF in `storage/resumes/` (`docx_path` is a legacy column, no longer used). |
 | `resume_draft_messages` | Chat history per draft | Cascade-deleted with the draft. |
 | `email_suggestions` | Inbox agent output | `state` = `pending` / `accepted` / `dismissed` / `ignored` (not job-related, never re-sent to the LLM). `message_id` is unique, so a mail is only processed once. |
 
 ### PostgreSQL vs SQLite
 
 `Database()` tries PostgreSQL (`DB_*` env vars, 2-second timeout) and otherwise falls
-back to `cv_manager.sqlite3` at the repo root (override with `CV_MANAGER_SQLITE_PATH`),
+back to `storage/cv_manager.sqlite3` (override with `CV_MANAGER_SQLITE_PATH`),
 logging a warning. All SQL is written for PostgreSQL; on SQLite the class rewrites `%s`
 to `?`, `NOW()` to `CURRENT_TIMESTAMP`, drops `NULLS LAST/FIRST`, serialises `Jsonb` and
 dates to text, and converts the known date columns back to `date`/`datetime` on read.
@@ -112,10 +112,9 @@ sequenceDiagram
      compile with Tectonic -> on error, send the log back to the LLM to fix (up to 2x) ->
      if the PDF has more than one page, ask the LLM to shorten -> extract the PDF text and
      ask the LLM for an ATS score + keywords.
-   - **Structured JSON/DOCX** (`deepseek_client.generate_resume`): same inputs, returns
-     the resume as JSON, rendered to DOCX by `resume_renderer.render_docx`.
-3. Contact details from `storage/profile.json` overwrite the LLM's, the DOCX is
-   rendered, and the draft is inserted. Only then is the previous draft deleted, so a
+   - **Structured JSON** (`deepseek_client.generate_resume`): same inputs, returns
+     the resume as JSON, stored with the draft (and used by Add Application).
+3. Contact details from the stored profile overwrite the LLM's, and the draft is inserted. Only then is the previous draft deleted, so a
    failed or stopped run never loses the user's last good draft.
 4. Chat edits (`POST /api/ats/drafts/{id}/chat`) follow the same pattern with the
    `refine_*` functions and append an assistant message to the chat.
@@ -150,8 +149,9 @@ before writing to the DB. "Stop" and the time limit both set the event.
 | `characteristics_document.md` | **no** (personal data) | Full catalogue of skills/projects/experience the LLM may use. Editable in the UI. |
 | `prompts.json` | yes (`{}`) | User overrides of system prompts (`ai/prompts.py`). |
 | `profile.example.json` | yes | Empty template; fallback when `profile.json` is missing. |
-| `profile.json` | **no** (personal data) | Contact details stamped on drafts; shown in the Resume Viewer. |
-| `resumes/`, `generated_resumes/` | no | Uploaded resumes and generated PDF/DOCX files. |
+| `profile.json` | **no** (personal data) | Imported once into the `profile` table, then ignored. |
+| `resumes/` | no | Uploaded resumes and generated draft PDFs. |
+| `cv_manager.sqlite3` | no | SQLite fallback database. |
 
 All paths are relative to the working directory, so the backend must be started from
 the repository root.

@@ -6,7 +6,12 @@ import { useAnalyzeApplication, useCreateApplication } from '../../api/applicati
 import { APPLICATION_STATUSES, normalizeApplicationData } from '../../types/application'
 import type { ParsedApplicationData } from '../../types/application'
 import type { ResumeJson } from '../../types/ats'
+import { usePersistentState } from '../../utils/usePersistentState'
 import DropZone from './DropZone'
+
+// `File` objects cannot be serialised, so the dropped CV is held in module memory instead:
+// it survives navigation between sections and is gone when the app is closed or reloaded.
+let heldCvFile: File | null = null
 
 interface AtsHandoffState {
   resumeJson: ResumeJson
@@ -67,15 +72,31 @@ const textareaClass = `${inputClass} resize-none`
 
 export default function AddApplicationPage() {
   const location = useLocation()
-  const [form, setForm] = useState<ParsedApplicationData>(EMPTY_FORM)
-  const [cvFile, setCvFile] = useState<File | null>(null)
-  const [jsonFileName, setJsonFileName] = useState<string | null>(null)
+  const [form, setForm] = usePersistentState<ParsedApplicationData>('addApplication.form', EMPTY_FORM)
+  const [cvFile, setCvFileState] = useState<File | null>(heldCvFile)
+  const [jsonFileName, setJsonFileName] = usePersistentState<string | null>('addApplication.jsonFileName', null)
   const [jsonError, setJsonError] = useState<string | null>(null)
   const [successMessage, setSuccessMessage] = useState<string | null>(null)
 
-  const [postingText, setPostingText] = useState('')
-  const [postingUrl, setPostingUrl] = useState('')
-  const [aiMessage, setAiMessage] = useState<string | null>(null)
+  const [postingText, setPostingText] = usePersistentState('addApplication.postingText', '')
+  const [postingUrl, setPostingUrl] = usePersistentState('addApplication.postingUrl', '')
+  const [aiMessage, setAiMessage] = usePersistentState<string | null>('addApplication.aiMessage', null)
+
+  function setCvFile(file: File | null) {
+    heldCvFile = file
+    setCvFileState(file)
+  }
+
+  function handleClear() {
+    setForm(EMPTY_FORM)
+    setCvFile(null)
+    setJsonFileName(null)
+    setJsonError(null)
+    setPostingText('')
+    setPostingUrl('')
+    setAiMessage(null)
+    setSuccessMessage(null)
+  }
 
   const createMutation = useCreateApplication()
   const analyzeMutation = useAnalyzeApplication()
@@ -171,13 +192,8 @@ export default function AddApplicationPage() {
 
     createMutation.mutate(formData, {
       onSuccess: (created) => {
+        handleClear()
         setSuccessMessage(`Saved application for ${created.company || 'this role'}.`)
-        setForm(EMPTY_FORM)
-        setCvFile(null)
-        setJsonFileName(null)
-        setPostingText('')
-        setPostingUrl('')
-        setAiMessage(null)
       },
     })
   }
@@ -365,6 +381,13 @@ export default function AddApplicationPage() {
 
       <div className="flex items-center justify-end gap-3">
         {successMessage ? <span className="text-sm font-semibold text-success">{successMessage}</span> : null}
+        <button
+          type="button"
+          onClick={handleClear}
+          className="rounded-full px-5 py-2.5 text-sm font-bold text-text-secondary hover:bg-bg-main hover:text-text-primary"
+        >
+          Clear
+        </button>
         {createMutation.isError ? (
           <span className="text-sm text-error">{(createMutation.error as Error).message}</span>
         ) : null}

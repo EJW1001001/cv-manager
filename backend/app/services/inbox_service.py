@@ -234,8 +234,7 @@ def _apply_changes(
 ) -> bool:
     """Merge status / interview date / note into an application. ``False`` if it is gone.
 
-    Moving to Rejected or Accepted also stamps ``date_closed`` (used for the dashboard's
-    average response time) unless it is already set.
+    Moving to Rejected or Accepted also stamps ``date_closed`` unless it is already set.
     """
     application = application_service.get_application(db, application_id)
     if not application:

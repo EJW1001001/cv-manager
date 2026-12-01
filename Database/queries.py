@@ -208,13 +208,13 @@ INSERT_RESUME_DRAFT = """
 
 INSERT INTO resume_drafts(
 
-job_description, admissibility_percent, resume_json, resume_latex, pdf_path, docx_path, resume_id
+job_description, admissibility_percent, resume_json, resume_latex, pdf_path, resume_id
 
 )
 
 VALUES(
 
-%s,%s,%s,%s,%s,%s,%s
+%s,%s,%s,%s,%s,%s
 
 )
 
@@ -238,8 +238,6 @@ resume_json=%s,
 resume_latex=%s,
 
 pdf_path=%s,
-
-docx_path=%s,
 
 resume_id=%s,
 
@@ -357,4 +355,23 @@ SET state=%s, application_id=%s
 
 WHERE id=%s
 
+"""
+
+
+# ---------------------------------------------------------------------------
+# Application expiry and candidate profile
+# ---------------------------------------------------------------------------
+
+EXPIRE_STALE_APPLICATIONS = """
+UPDATE applications
+SET status='Rejected'
+WHERE status IN ('In Progress', 'Pending') AND date_sent < %s
+"""
+
+GET_PROFILE = "SELECT data FROM profile WHERE id=1"
+
+# ``data`` is TEXT (not JSONB) on both databases because JSONB does not keep key order.
+UPSERT_PROFILE = """
+INSERT INTO profile(id, data) VALUES(1, %s)
+ON CONFLICT (id) DO UPDATE SET data=excluded.data, updated_at=NOW()
 """

@@ -3,7 +3,7 @@
 Every LLM feature of the app goes through this module:
 
 * resume generation as LaTeX (compiled to PDF, auto-fixed and shortened to one page) and
-  as structured JSON (for the DOCX),
+  as structured JSON (stored with the draft),
 * chat refinement of both representations,
 * ATS scoring of the final PDF text,
 * the Add Application assistant and the Gmail inbox classifier.

@@ -1,4 +1,4 @@
-"""Tests for the smaller ai modules: prompts, knowledge base, LaTeX compiler, DOCX renderer, Gmail parsing."""
+"""Tests for the smaller ai modules: prompts, knowledge base, LaTeX compiler, output paths, Gmail parsing."""
 
 import subprocess
 from datetime import datetime
@@ -6,7 +6,6 @@ from email.message import EmailMessage
 from unittest.mock import MagicMock
 
 import pytest
-from docx import Document
 
 from ai import gmail_client, knowledge_base, latex_compiler, prompts, resume_renderer
 
@@ -109,38 +108,13 @@ def test_compile_latex_timeout(monkeypatch, tmp_path):
         latex_compiler.compile_latex("x", str(tmp_path / "out.pdf"))
 
 
-# --- DOCX renderer -----------------------------------------------------------
+# --- Output paths ------------------------------------------------------------
 
 
-def test_render_docx_sections_and_bold_headings(isolated_cwd):
-    resume = {
-        "personal_information": {"full_name": "Jane Doe", "email": "jane@example.com"},
-        "summary": "Backend developer.",
-        "skills": ["Python", "SQL"],
-        "experience": [{"company": "Acme", "role": "Intern", "dates": "2025", "bullets": ["Built APIs"]}],
-        "projects": [{"name": "CV Manager", "description": "Job tracker", "bullets": []}],
-        "education": [{"institution": "Uni", "degree": "BSc CS", "dates": "2026"}],
-        "languages": ["English"],
-    }
-    path = resume_renderer.render_docx(resume, str(isolated_cwd / "out.docx"))
-    document = Document(path)
-    texts = [paragraph.text for paragraph in document.paragraphs]
-    assert texts[0] == "Jane Doe"
-    assert "Python, SQL" in texts and "Built APIs" in texts
-    heading = next(p for p in document.paragraphs if p.text == "Intern — Acme (2025)")
-    # Regression: Paragraph.bold was set (a no-op); the run must be bold.
-    assert all(run.bold for run in heading.runs)
-
-
-def test_render_docx_handles_empty_resume(isolated_cwd):
-    path = resume_renderer.render_docx({}, str(isolated_cwd / "empty.docx"))
-    assert Document(path).paragraphs[0].text == "Resume"
-
-
-def test_output_paths_are_under_generated_dir(isolated_cwd):
-    pdf, docx = resume_renderer.output_paths(7, "20260101000000")
-    assert pdf.endswith("7_20260101000000.pdf") and docx.endswith("7_20260101000000.docx")
-    assert (isolated_cwd / resume_renderer.OUTPUT_DIR).is_dir()
+def test_output_path_is_under_resumes_dir(isolated_cwd):
+    pdf = resume_renderer.output_path(7, "20260101000000")
+    assert pdf.endswith("draft_7_20260101000000.pdf")
+    assert (isolated_cwd / "storage" / "resumes").is_dir()
 
 
 # --- Gmail parsing (no network) ----------------------------------------------

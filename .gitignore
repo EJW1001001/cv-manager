@@ -2,8 +2,7 @@
 __pycache__/
 *.pyc
 .venv/
-storage/generated_resumes/
-bin/tectonic
+
 logs/
 
 # Personal data and local-only files

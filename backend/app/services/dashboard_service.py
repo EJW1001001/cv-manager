@@ -9,14 +9,18 @@ from typing import Any
 
 from Database.queries import GET_ALL_APPLICATIONS
 
+from .application_service import expire_stale_applications
+
 
 def get_dashboard_overview(db) -> dict[str, Any]:
     """Return the payload for ``DashboardOverview``.
 
     Applications without ``date_sent`` are excluded from the per-month chart only. The
-    average response time uses applications that have both ``date_sent`` and
-    ``date_closed``.
+    average ATS score and keyword match use ``In Progress`` applications only. The
+    pipeline table leaves out ``Rejected`` applications (they are no longer active);
+    every other aggregate counts all applications.
     """
+    expire_stale_applications(db)
     applications = db.fetch_all(GET_ALL_APPLICATIONS)
 
     months = {}
@@ -29,6 +33,8 @@ def get_dashboard_overview(db) -> dict[str, Any]:
     applications_per_month = [
         {"month": months[key][0], "count": months[key][1]} for key in sorted(months.keys())
     ]
+
+    in_progress = [app for app in applications if app.get("status") == "In Progress"]
 
     status_counts = Counter(app.get("status") or "Unknown" for app in applications)
     status_breakdown = [{"status": status, "count": count} for status, count in status_counts.items()]
@@ -51,14 +57,14 @@ def get_dashboard_overview(db) -> dict[str, Any]:
             "interest_level": app.get("interest_level") or 0,
         }
         for app in applications
+        if app.get("status") != "Rejected"
     ]
 
     return {
         "kpis": {
             "total_applications": len(applications),
-            "avg_ats_score": _average(applications, "ats_score"),
-            "avg_keyword_match": _average(applications, "keyword_match"),
-            "avg_response_days": _average_response_days(applications),
+            "avg_ats_score": _average(in_progress, "ats_score"),
+            "avg_keyword_match": _average(in_progress, "keyword_match"),
         },
         "trends": {
             "applications_per_month": applications_per_month,
@@ -83,18 +89,6 @@ def _opportunity(app: dict[str, Any]) -> dict[str, Any]:
 def _average(applications: list[dict[str, Any]], field: str) -> float:
     """Mean of non-NULL values, rounded to one decimal; ``0.0`` when there are none."""
     values = [app.get(field) for app in applications if app.get(field) is not None]
-    if not values:
-        return 0.0
-    return round(sum(values) / len(values), 1)
-
-
-def _average_response_days(applications: list[dict[str, Any]]) -> float:
-    values = []
-    for app in applications:
-        date_sent = app.get("date_sent")
-        date_closed = app.get("date_closed")
-        if date_sent and date_closed:
-            values.append((date_closed - date_sent).days)
     if not values:
         return 0.0
     return round(sum(values) / len(values), 1)

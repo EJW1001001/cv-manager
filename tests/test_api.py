@@ -115,6 +115,21 @@ def test_profile_missing_is_a_clear_error(client):
     assert "profile.example.json" in response.json()["detail"]
 
 
+def test_profile_sections_can_be_edited(client, fake_profile):
+    document = client.get("/api/profile/sections").json()
+    document["sections"][0]["fields"][0]["value"] = "John Roe"
+    assert client.put("/api/profile/sections", json=document).status_code == 200
+    assert client.get("/api/profile/sections").json() == document
+    assert client.get("/api/profile").json()["personal_information"]["full_name"] == "John Roe"
+
+
+def test_profile_rejects_wiping_or_duplicate_fields(client):
+    assert client.put("/api/profile/sections", json={"sections": []}).status_code == 422
+    field = {"id": "a", "label": "A", "value": ""}
+    section = {"id": "s", "title": "S", "fields": [field, field]}
+    assert client.put("/api/profile/sections", json={"sections": [section]}).status_code == 422
+
+
 # --- ats ---------------------------------------------------------------------
 
 
@@ -183,8 +198,7 @@ def test_generate_poll_chat_and_download(client, fake_pipelines, fake_profile):
     assert "Jane%20Doe%20CV.pdf" in pdf.headers["content-disposition"] or "Jane Doe CV.pdf" in pdf.headers[
         "content-disposition"
     ]
-    docx = client.get(f"/api/ats/drafts/{draft_id}/docx")
-    assert docx.status_code == 200 and "Acme_Corp_resume.docx" in docx.headers["content-disposition"]
+    assert client.get(f"/api/ats/drafts/{draft_id}/docx").status_code in (404, 405)
 
     assert client.post(f"/api/ats/drafts/{draft_id}/chat", json={"instruction": " "}).status_code == 400
     chat_job = client.post(f"/api/ats/drafts/{draft_id}/chat", json={"instruction": "shorter"}).json()["job_id"]

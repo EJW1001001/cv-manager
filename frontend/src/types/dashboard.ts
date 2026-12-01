@@ -2,7 +2,6 @@ export interface Kpis {
   total_applications: number
   avg_ats_score: number
   avg_keyword_match: number
-  avg_response_days: number
 }
 
 export interface MonthCount {

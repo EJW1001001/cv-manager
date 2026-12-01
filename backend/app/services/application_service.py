@@ -4,7 +4,7 @@ Uploaded resumes are written to ``storage/resumes/`` (git-ignored) and reference
 the ``resumes`` table by path; the ``file_data`` BYTEA column is legacy and left empty.
 """
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -13,6 +13,7 @@ from Database.queries import (
     COUNT_RESUME_REFERENCES,
     DELETE_APPLICATION,
     DELETE_RESUME,
+    EXPIRE_STALE_APPLICATIONS,
     GET_ALL_APPLICATIONS,
     GET_APPLICATION,
     GET_RESUME,
@@ -25,6 +26,9 @@ from Database.queries import (
 from ..schemas.application import ApplicationCreate, ApplicationUpdate
 
 RESUME_UPLOAD_DIR = Path("storage/resumes")
+
+# One month and 15 days without an answer.
+STALE_AFTER_DAYS = 45
 
 TEXT_FIELDS_WITH_LEGACY_NULLS = (
     "job_description",
@@ -44,8 +48,20 @@ def _normalize(application: dict[str, Any]) -> dict[str, Any]:
     return application
 
 
+def expire_stale_applications(db, today: date | None = None) -> None:
+    """Mark unanswered applications sent more than ``STALE_AFTER_DAYS`` ago as Rejected.
+
+    Only ``In Progress`` and ``Pending`` rows change; ``Interview``, ``Accepted`` and rows
+    without ``date_sent`` are left alone. ``date_closed`` stays empty because no answer
+    arrived.
+    """
+    cutoff = (today or date.today()) - timedelta(days=STALE_AFTER_DAYS)
+    db.execute(EXPIRE_STALE_APPLICATIONS, (cutoff,))
+
+
 def list_applications(db) -> list[dict[str, Any]]:
     """Return all applications with their resume file info, newest first."""
+    expire_stale_applications(db)
     return [_normalize(app) for app in db.fetch_all(GET_ALL_APPLICATIONS)]
 
 

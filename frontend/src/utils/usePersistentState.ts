@@ -4,7 +4,7 @@ const PREFIX = 'cv-manager.'
 
 function read<T>(key: string, initial: T): T {
   try {
-    const raw = window.localStorage.getItem(PREFIX + key)
+    const raw = window.sessionStorage.getItem(PREFIX + key)
     return raw === null ? initial : (JSON.parse(raw) as T)
   } catch {
     return initial
@@ -12,11 +12,13 @@ function read<T>(key: string, initial: T): T {
 }
 
 /**
- * `useState` that survives route changes and page reloads by mirroring the value to
- * `localStorage` (keys are prefixed with `cv-manager.`).
+ * `useState` that survives route changes (and reloads) by mirroring the value to
+ * `sessionStorage` (keys are prefixed with `cv-manager.`). Nothing is kept once the tab or
+ * the app is closed, by design.
  *
- * Used so a running resume generation and its draft are not lost when the user switches
- * sections. If storage is unavailable it silently degrades to plain in-memory state.
+ * Used so a running resume generation, its draft and the Add Application form are not lost
+ * when the user switches sections. If storage is unavailable it silently degrades to plain
+ * in-memory state.
  *
  * @param key - Storage key (without prefix); must be unique per piece of state.
  * @param initial - Value used when nothing (or invalid JSON) is stored.
@@ -27,7 +29,7 @@ export function usePersistentState<T>(key: string, initial: T) {
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(PREFIX + key, JSON.stringify(value))
+      window.sessionStorage.setItem(PREFIX + key, JSON.stringify(value))
     } catch {
       // Storage unavailable (private mode, quota): keep working in memory only.
     }

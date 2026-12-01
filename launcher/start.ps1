@@ -3,8 +3,6 @@
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
-$logs = Join-Path $root 'logs'
-New-Item -ItemType Directory -Force $logs | Out-Null
 $appUrl = 'http://localhost:5173'
 
 function Test-Port([int]$port) {
@@ -19,16 +17,12 @@ function Show-Error([string]$message) {
 try {
     if (-not (Test-Port 8000)) {
         Start-Process -FilePath 'python' -WorkingDirectory $root -WindowStyle Hidden `
-            -ArgumentList '-m', 'uvicorn', 'backend.app.main:app', '--host', '127.0.0.1', '--port', '8000' `
-            -RedirectStandardOutput (Join-Path $logs 'backend.out.log') `
-            -RedirectStandardError (Join-Path $logs 'backend.log')
+            -ArgumentList '-m', 'uvicorn', 'backend.app.main:app', '--host', '127.0.0.1', '--port', '8000'
     }
 
     if (-not (Test-Port 5173)) {
         Start-Process -FilePath 'npm.cmd' -WorkingDirectory (Join-Path $root 'frontend') -WindowStyle Hidden `
-            -ArgumentList 'run', 'dev' `
-            -RedirectStandardOutput (Join-Path $logs 'frontend.log') `
-            -RedirectStandardError (Join-Path $logs 'frontend.err.log')
+            -ArgumentList 'run', 'dev'
     }
 
     # Wait (up to ~60s) until both servers answer before opening the browser.
@@ -45,12 +39,12 @@ try {
     }
 
     if (-not $ready) {
-        Show-Error "CV Manager did not start within 60 seconds.`n`nCheck the logs in:`n$logs"
+        Show-Error "CV Manager did not start within 60 seconds.`n`nRun the backend and frontend manually (see README) to see the error."
         exit 1
     }
 
     Start-Process $appUrl
 } catch {
-    Show-Error "CV Manager could not start:`n`n$($_.Exception.Message)`n`nLogs: $logs"
+    Show-Error "CV Manager could not start:`n`n$($_.Exception.Message)"
     exit 1
 }

@@ -36,7 +36,6 @@ export interface Draft {
   resume_json: ResumeJson
   resume_latex: string
   pdf_path: string
-  docx_path: string
   ats_score: number | null
   messages: DraftMessage[]
 }

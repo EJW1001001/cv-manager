@@ -59,7 +59,6 @@ class DraftOut(BaseModel):
     resume_json: dict[str, Any]
     resume_latex: str
     pdf_path: str
-    docx_path: str
     ats_score: int | None = None
     messages: list[DraftMessage] = []
 
