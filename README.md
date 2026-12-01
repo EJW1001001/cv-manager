@@ -169,7 +169,7 @@ servers hidden and open the browser.
 ## Testing
 
 ```bash
-# Backend: 126 tests. No network, API keys, PostgreSQL or Tectonic needed;
+# Backend: 133 tests. No network, API keys, PostgreSQL or Tectonic needed;
 # DeepSeek, Gmail and LaTeX compilation are mocked, and each test runs in a temp dir.
 pytest
 ruff check .
