@@ -3,7 +3,9 @@
  *
  * All requests go to relative `/api/...` URLs: in development Vite proxies them to the
  * FastAPI server on port 8000 (see `vite.config.ts`), so no base URL or CORS setup is
- * needed in the browser.
+ * needed in the browser. Requests carry the session cookie (`credentials: 'same-origin'`);
+ * mutations also send the `X-CSRF-Token` header copied from the readable `cvm_csrf` cookie
+ * (double submit). The session token itself is HttpOnly and never visible to this code.
  *
  * @packageDocumentation
  */
@@ -18,12 +20,44 @@
 export class ApiError extends Error {
   /** HTTP status code, e.g. `404` when a background job no longer exists. */
   status: number
+  /** Seconds from the `Retry-After` header (429 responses), when present. */
+  retryAfter: number | null
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, retryAfter: number | null = null) {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    this.retryAfter = retryAfter
   }
+}
+
+const CSRF_COOKIE = 'cvm_csrf'
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
+/** Auth endpoints whose 401 is an expected answer, not an expired session. */
+const AUTH_PROBE_PATHS = ['/auth/login', '/auth/register', '/auth/me']
+
+type UnauthorizedHandler = () => void
+let unauthorizedHandler: UnauthorizedHandler | null = null
+
+/** Register the callback run when a protected request answers 401 (clear cache, go to /login). */
+export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
+  unauthorizedHandler = handler
+}
+
+/** Read the (non-HttpOnly) CSRF cookie, or `null` when absent. */
+export function readCsrfToken(): string | null {
+  if (typeof document === 'undefined') return null
+  for (const part of document.cookie.split(';')) {
+    const [name, ...rest] = part.trim().split('=')
+    if (name === CSRF_COOKIE) return decodeURIComponent(rest.join('='))
+  }
+  return null
+}
+
+function csrfHeaders(method: string | undefined): Record<string, string> {
+  if (SAFE_METHODS.has((method ?? 'GET').toUpperCase())) return {}
+  const token = readCsrfToken()
+  return token ? { 'X-CSRF-Token': token } : {}
 }
 
 /** Extract FastAPI's `detail` string from an error body, falling back to the raw text. */
@@ -37,10 +71,18 @@ export function errorDetail(body: string): string {
   return body
 }
 
-async function throwIfNotOk(response: Response): Promise<void> {
+async function throwIfNotOk(response: Response, path: string): Promise<void> {
   if (response.ok) return
   const text = await response.text().catch(() => response.statusText)
-  throw new ApiError(response.status, errorDetail(text) || response.statusText)
+  if (response.status === 401 && !AUTH_PROBE_PATHS.some((p) => path.startsWith(p))) {
+    unauthorizedHandler?.()
+  }
+  const retry = Number.parseInt(response.headers.get('Retry-After') ?? '', 10)
+  throw new ApiError(
+    response.status,
+    errorDetail(text) || response.statusText,
+    Number.isFinite(retry) && retry >= 0 ? retry : null,
+  )
 }
 
 /**
@@ -54,10 +96,11 @@ async function throwIfNotOk(response: Response): Promise<void> {
  */
 export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api${path}`, {
-    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
     ...init,
+    headers: { 'Content-Type': 'application/json', ...csrfHeaders(init?.method), ...init?.headers },
   })
-  await throwIfNotOk(response)
+  await throwIfNotOk(response, path)
 
   if (response.status === 204) {
     return undefined as T
@@ -75,7 +118,12 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
  * @throws {@link ApiError} on any non-2xx status.
  */
 export async function apiPostForm<T>(path: string, formData: FormData): Promise<T> {
-  const response = await fetch(`/api${path}`, { method: 'POST', body: formData })
-  await throwIfNotOk(response)
+  const response = await fetch(`/api${path}`, {
+    method: 'POST',
+    body: formData,
+    credentials: 'same-origin',
+    headers: csrfHeaders('POST'),
+  })
+  await throwIfNotOk(response, path)
   return response.json() as Promise<T>
 }

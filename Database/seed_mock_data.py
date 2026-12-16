@@ -4,9 +4,12 @@ Applications sections have realistic data to visualize.
 
 Usage (from the project root):
 
-    python -m Database.seed_mock_data
-    python -m Database.seed_mock_data --count 60
-    python -m Database.seed_mock_data --reset
+    python -m Database.seed_mock_data --user-email you@example.com
+    python -m Database.seed_mock_data --user-email you@example.com --count 60
+    python -m Database.seed_mock_data --user-email you@example.com --reset
+
+The rows are created for that (already registered) account only; ``--reset`` deletes just
+that account's applications and resumes, never another user's.
 """
 
 import argparse
@@ -24,7 +27,7 @@ INSERT_MOCK_APPLICATION = """
 
 INSERT INTO applications(
 
-company, job, status, date_sent, date_closed, resume_id,
+user_id, company, job, status, date_sent, date_closed, resume_id,
 job_description, skills_have, skills_missing,
 ats_score, keyword_match, interest_level,
 interview, interview_date, interview_description,
@@ -34,7 +37,7 @@ notes, job_url
 
 VALUES(
 
-%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s
+%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s
 
 )
 
@@ -42,16 +45,17 @@ VALUES(
 
 INSERT_MOCK_RESUME = """
 
-INSERT INTO resumes(filename, filepath, file_type)
+INSERT INTO resumes(user_id, filename, filepath, file_type)
 
-VALUES(%s,%s,%s)
+VALUES(%s,%s,%s,%s)
 
 RETURNING id
 
 """
 
-DELETE_ALL_APPLICATIONS = "DELETE FROM applications"
-DELETE_ALL_RESUMES = "DELETE FROM resumes"
+DELETE_USER_APPLICATIONS = "DELETE FROM applications WHERE user_id=%s"
+DELETE_USER_RESUMES = "DELETE FROM resumes WHERE user_id=%s"
+GET_USER_ID_BY_EMAIL = "SELECT id FROM users WHERE email=%s"
 
 COMPANIES = [
     "Google", "Microsoft", "Amazon", "Meta", "Netflix", "Spotify",
@@ -155,27 +159,27 @@ def build_application(today: date, resume_ids: list[int]) -> tuple:
     )
 
 
-def seed(db: Database, count: int, reset: bool) -> None:
-    """Insert ``count`` mock applications plus three mock resume records.
+def seed(db: Database, user_id: int, count: int, reset: bool) -> None:
+    """Insert ``count`` mock applications plus three mock resume records for ``user_id``.
 
-    ``--reset`` deletes ALL applications and resumes first, including real ones.
+    ``--reset`` deletes that user's applications and resumes first, including real ones.
     """
     if reset:
-        db.execute(DELETE_ALL_APPLICATIONS)
-        db.execute(DELETE_ALL_RESUMES)
+        db.execute(DELETE_USER_APPLICATIONS, (user_id,))
+        db.execute(DELETE_USER_RESUMES, (user_id,))
 
     resume_ids = []
     for filename, file_type in RESUME_FILES:
         row = db.execute_returning(
             INSERT_MOCK_RESUME,
-            (filename, f"/mock/resumes/{filename}", file_type),
+            (user_id, filename, f"/mock/resumes/{filename}", file_type),
         )
         if row:
             resume_ids.append(row["id"])
 
     today = date.today()
     for _ in range(count):
-        db.execute(INSERT_MOCK_APPLICATION, build_application(today, resume_ids))
+        db.execute(INSERT_MOCK_APPLICATION, (user_id, *build_application(today, resume_ids)))
 
     print(f"Inserted {count} mock applications and {len(resume_ids)} mock resumes.")
 
@@ -184,12 +188,16 @@ def main() -> None:
     """CLI entry point."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--count", type=int, default=40, help="Number of mock applications to create")
-    parser.add_argument("--reset", action="store_true", help="Delete existing applications/resumes first")
+    parser.add_argument("--user-email", required=True, help="Email of the registered account to seed")
+    parser.add_argument("--reset", action="store_true", help="Delete that user's applications/resumes first")
     args = parser.parse_args()
 
     db = Database()
     try:
-        seed(db, args.count, args.reset)
+        row = db.fetch_one(GET_USER_ID_BY_EMAIL, (args.user_email.strip().lower(),))
+        if row is None:
+            sys.exit(f"No account with email {args.user_email!r}: register it first.")
+        seed(db, row["id"], args.count, args.reset)
     finally:
         db.close()
 

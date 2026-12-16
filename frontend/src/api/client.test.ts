@@ -28,7 +28,10 @@ describe('apiFetch', () => {
   it('prefixes /api and parses JSON', async () => {
     const fetchMock = mockFetch(200, '[{"id":1}]')
     await expect(apiFetch('/applications')).resolves.toEqual([{ id: 1 }])
-    expect(fetchMock).toHaveBeenCalledWith('/api/applications', expect.objectContaining({ headers: expect.any(Object) }))
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/applications',
+      expect.objectContaining({ credentials: 'same-origin', headers: expect.any(Object) }),
+    )
   })
 
   it('returns undefined for 204', async () => {
@@ -51,7 +54,12 @@ describe('apiPostForm', () => {
     const form = new FormData()
     form.append('company', 'Acme')
     await expect(apiPostForm('/applications', form)).resolves.toEqual({ id: 7 })
-    expect(fetchMock).toHaveBeenCalledWith('/api/applications', { method: 'POST', body: form })
+    expect(fetchMock).toHaveBeenCalledWith('/api/applications', {
+      method: 'POST',
+      body: form,
+      credentials: 'same-origin',
+      headers: {},
+    })
   })
 
   it('throws ApiError on failure', async () => {

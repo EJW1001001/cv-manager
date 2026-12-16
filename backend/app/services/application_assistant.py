@@ -9,10 +9,11 @@ import json
 from pathlib import Path
 from typing import Any
 
-from ai import deepseek_client
+from ai import deepseek_client, prompts
 from ai.knowledge_base import load_base_document, load_characteristics_document
 
 from ..schemas.application import APPLICATION_STATUSES
+from . import user_storage
 
 CV_CHAR_LIMIT = 15000
 POSTING_CHAR_LIMIT = 20000
@@ -59,9 +60,12 @@ def extract_cv_text(filename: str | None, file_bytes: bytes) -> str:
     return text[:CV_CHAR_LIMIT]
 
 
-def _knowledge_base_cv() -> str:
-    # Without an uploaded CV, fall back to the Resume Generator's Knowledge Base.
-    parts = [load_base_document().strip(), load_characteristics_document().strip()]
+def _knowledge_base_cv(user_id: int) -> str:
+    # Without an uploaded CV, fall back to the user's Resume Generator Knowledge Base.
+    parts = [
+        load_base_document(user_storage.base_document_path(user_id)).strip(),
+        load_characteristics_document(user_storage.characteristics_document_path(user_id)).strip(),
+    ]
     return "\n\n".join(part for part in parts if part)[:CV_CHAR_LIMIT]
 
 
@@ -81,6 +85,7 @@ def _as_text(value: Any) -> str:
 
 
 def analyze(
+    user_id: int,
     job_posting: str,
     job_url: str = "",
     cv_filename: str | None = None,
@@ -89,6 +94,7 @@ def analyze(
     """Ask DeepSeek to fill the Add Application form.
 
     Args:
+        user_id: The signed-in user; selects their knowledge base and custom prompts.
         job_posting: Raw posting text (any language, may contain page noise).
         job_url: Optional posting URL.
         cv_filename: Name of the uploaded CV, used to pick the parser.
@@ -109,11 +115,12 @@ def analyze(
     if cv_bytes:
         cv_text, cv_source = extract_cv_text(cv_filename, cv_bytes), "uploaded_cv"
     else:
-        cv_text, cv_source = _knowledge_base_cv(), "knowledge_base"
+        cv_text, cv_source = _knowledge_base_cv(user_id), "knowledge_base"
 
-    result = deepseek_client.analyze_application(
-        job_posting[:POSTING_CHAR_LIMIT], job_url.strip(), cv_text, APPLICATION_STATUSES
-    )
+    with prompts.use_prompts_path(user_storage.prompts_path(user_id)):
+        result = deepseek_client.analyze_application(
+            job_posting[:POSTING_CHAR_LIMIT], job_url.strip(), cv_text, APPLICATION_STATUSES
+        )
 
     status = result.get("status")
     ats_score = result.get("ats_score")

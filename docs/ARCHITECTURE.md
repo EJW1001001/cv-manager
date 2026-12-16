@@ -1,7 +1,8 @@
 # Architecture
 
-CV Manager is a single-user, locally-run web app. It has three layers plus external
-tools, and everything runs on the user's machine except the DeepSeek API and Gmail.
+CV Manager is a multi-user web app (email + password accounts, per-user data). It has
+three layers plus external tools. It still runs happily on one machine (SQLite, one
+Uvicorn worker), but is designed to sit behind an HTTPS reverse proxy.
 
 ```mermaid
 flowchart LR
@@ -66,11 +67,43 @@ Created and migrated idempotently by `Database.ensure_schema()` on every start-u
 
 | Table | Purpose | Notes |
 |---|---|---|
+| `users` | Accounts | Unique lower-case `email`, scrypt `password_hash`, `display_name`. |
+| `sessions` | Logged-in browsers | `token_hash` (SHA-256 of the cookie token; the token itself is never stored), `user_id` (cascade), `expires_at`. |
 | `applications` | Tracked job applications | `status` is one of `APPLICATION_STATUSES`; `date_closed` is set when moved to Accepted/Rejected. |
 | `resumes` | Uploaded resume files | File stored under `storage/resumes/`; only path and name in the DB (`file_data` is a legacy column). Deleted when no application/draft references it. |
 | `resume_drafts` | Generated tailored resumes | `resume_json` (JSONB / TEXT on SQLite), `resume_latex`, path to the PDF in `storage/resumes/` (`docx_path` is a legacy column, no longer used). |
 | `resume_draft_messages` | Chat history per draft | Cascade-deleted with the draft. |
 | `email_suggestions` | Inbox agent output | `state` = `pending` / `accepted` / `dismissed` / `ignored` (not job-related, never re-sent to the LLM). `message_id` is unique, so a mail is only processed once. |
+| `profile` | Candidate profile | One row per user (unique index on `user_id`); `id` is a legacy integer key. |
+
+`profile`, `resumes`, `applications`, `resume_drafts` and `email_suggestions` carry a nullable
+`user_id` (FK to `users`, `ON DELETE CASCADE`, indexed); `resume_draft_messages` hangs off
+`resume_drafts`. `NULL` only exists for pre-login data that no account has adopted yet.
+**Every query in `Database/queries.py` filters by `user_id`** (message inserts re-check the
+draft's owner), and services receive the user id from the session, never from the request body.
+
+### Authentication and sessions
+
+- `POST /api/auth/register|login|logout|change-password`, `GET /api/auth/me` (contract in
+  `.claude/AUTH_CONTRACT.md`); error `detail` codes: `invalid_credentials`, `email_taken`,
+  `weak_password`, `invalid_email`, `registration_disabled`, `rate_limited` (with `Retry-After`),
+  `not_authenticated`, `csrf_failed`.
+- Cookie `cvm_session` = `<token>.<HMAC-SHA256(SECRET_KEY)>`: forged cookies are dropped without a
+  database lookup, and the database holds only `SHA-256(token)`, so a leaked DB cannot be replayed.
+  `HttpOnly`, `SameSite=Lax`, `Secure` when `COOKIE_SECURE=1`, lifetime `SESSION_TTL_HOURS`.
+- CSRF: cookie `cvm_csrf` = HMAC of the session token; POST/PUT/PATCH/DELETE must send the same value
+  in `X-CSRF-Token` (compared in constant time against both the cookie and the value derived from the session).
+- Passwords: `hashlib.scrypt` (N=2^15, r=8, p=1, random salt, parameters stored in the hash),
+  `hmac.compare_digest`, a dummy hash is computed for unknown emails so timing does not reveal accounts.
+- Throttling (`LoginRateLimiter`, in memory): 5 failures per IP+email and 30 per IP per 15 minutes for login
+  and password change, 20 sign-ups per IP per 15 minutes. Changing the password ends the user's other sessions.
+- `deps.current_user` is a dependency of every router except `/api/health` and the auth routes.
+- Security headers on every response: `X-Content-Type-Options`, `X-Frame-Options: SAMEORIGIN`,
+  `Referrer-Policy: no-referrer`, a `frame-ancestors` CSP, `Permissions-Policy`, HSTS when secure cookies are on,
+  and `Cache-Control: no-store` for `/api/auth/*`.
+- `SECRET_KEY` is mandatory when `APP_ENV=production` (start-up fails without a strong one).
+- Legacy adoption: the first registered user receives all `user_id IS NULL` rows and the files that used to
+  live in `storage/` (`auth_service.adopt_legacy_data`, idempotent, retried at start-up if interrupted).
 
 ### PostgreSQL vs SQLite
 
@@ -141,16 +174,20 @@ before writing to the DB. "Stop" and the time limit both set the event.
 
 ## Files under `storage/`
 
+Personal files are per user under `storage/users/<user_id>/` (git-ignored; `user_storage.py` builds
+the paths, `is_within_user_dir` guards every file that is served or deleted). The table lists the
+file names; the shared `*.example.*` templates stay directly in `storage/`.
+
 | File | Tracked in git | Used by |
 |---|---|---|
 | `base_document.example.tex` | yes | Fictional LaTeX template; fallback when `base_document.tex` is missing. |
 | `base_document.tex` | **no** (personal data) | Your LaTeX template; the LLM copies its preamble/header and rewrites the body. Editable in the UI. |
 | `characteristics_document.example.md` | yes | Fictional skills catalogue; fallback when the real one is missing. |
 | `characteristics_document.md` | **no** (personal data) | Full catalogue of skills/projects/experience the LLM may use. Editable in the UI. |
-| `prompts.json` | yes (`{}`) | User overrides of system prompts (`ai/prompts.py`). |
+| `prompts.json` | per user, no | User overrides of system prompts (`ai/prompts.py`), bound per request/job with a context variable so users never see each other's. |
 | `profile.example.json` | yes | Empty template; fallback when `profile.json` is missing. |
 | `profile.json` | **no** (personal data) | Imported once into the `profile` table, then ignored. |
-| `resumes/` | no | Uploaded resumes and generated draft PDFs. |
+| `resumes/` | no | Uploaded resumes (10 MB max, only `.pdf` is shown inline) and generated draft PDFs. |
 | `cv_manager.sqlite3` | no | SQLite fallback database. |
 
 All paths are relative to the working directory, so the backend must be started from
@@ -172,10 +209,17 @@ the repository root.
 
 ## Deployment model and its limits
 
-This is a local tool, not a multi-user service:
+Multi-user, but a single-process deployment:
 
-- No authentication; CORS allows only `http://localhost:5173`.
-- Background jobs live in memory in one process (`uvicorn` must run with one worker);
-  they are lost on restart (the frontend shows a "task was interrupted" message on 404).
+- Run behind an HTTPS reverse proxy (`APP_ENV=production`, `SECRET_KEY`, `COOKIE_SECURE=1`,
+  `TRUST_PROXY_HEADERS=1`); CORS is only enabled for `http://localhost:5173` in development.
+- Background jobs live in memory in one process (`uvicorn` must run with one worker); each job records its
+  `owner` user id and only that user can poll or cancel it. They are lost on restart (the frontend shows a
+  "task was interrupted" message on 404) and finished ones are forgotten after 24 h.
+- Login throttling is in memory too (see above).
+- The Gmail mailbox is configured server-wide in `.env` and is only reachable by `GMAIL_OWNER_EMAIL` (default:
+  the first registered user).
+- LaTeX sources are checked before compiling (`latex_compiler.check_source_is_safe`): no shell/file-writing
+  commands and no reading outside the working folder.
 - One shared DB connection; SQLite access is serialised with a lock.
 - `launcher/*.ps1` start/stop both servers on Windows and create desktop shortcuts.

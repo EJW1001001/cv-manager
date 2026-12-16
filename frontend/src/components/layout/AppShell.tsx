@@ -1,4 +1,5 @@
 import { NavLink, Outlet } from 'react-router-dom'
+import UserMenu from '../auth/UserMenu'
 import { LayoutDashboard, Briefcase, FilePlus2, UserRound, Sparkles, Globe, Mail } from 'lucide-react'
 
 const NAV_ITEMS = [
@@ -38,6 +39,7 @@ export default function AppShell() {
               )
             })}
           </nav>
+          <UserMenu />
         </div>
       </header>
 

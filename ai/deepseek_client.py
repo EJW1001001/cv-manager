@@ -569,7 +569,8 @@ def classify_emails(emails: list[dict], applications: list[dict], statuses: list
         {"role": "user", "content": user_prompt},
     ]
     result = _request_json(messages)
-    return result.get("results", [])
+    results = result.get("results", [])
+    return results if isinstance(results, list) else []
 
 
 def analyze_application(job_posting: str, job_url: str, cv_text: str, statuses: list[str]) -> dict[str, Any]:

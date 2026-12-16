@@ -12,16 +12,16 @@ from Database.queries import GET_ALL_APPLICATIONS
 from .application_service import expire_stale_applications
 
 
-def get_dashboard_overview(db) -> dict[str, Any]:
-    """Return the payload for ``DashboardOverview``.
+def get_dashboard_overview(db, user_id: int) -> dict[str, Any]:
+    """Return the payload for ``DashboardOverview`` (only the user's own applications).
 
     Applications without ``date_sent`` are excluded from the per-month chart only. The
     average ATS score and keyword match use ``In Progress`` applications only. The
     pipeline table leaves out ``Rejected`` applications (they are no longer active);
     every other aggregate counts all applications.
     """
-    expire_stale_applications(db)
-    applications = db.fetch_all(GET_ALL_APPLICATIONS)
+    expire_stale_applications(db, user_id)
+    applications = db.fetch_all(GET_ALL_APPLICATIONS, (user_id,))
 
     months = {}
     for app in applications:

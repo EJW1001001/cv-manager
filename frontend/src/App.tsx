@@ -9,6 +9,9 @@ import ProfilePage from './pages/profile/ProfilePage'
 import AtsPage from './pages/ats/AtsPage'
 import JobSitesPage from './pages/job-sites/JobSitesPage'
 import InboxPage from './pages/inbox/InboxPage'
+import LoginPage from './pages/login/LoginPage'
+import RegisterPage from './pages/register/RegisterPage'
+import { AuthProvider, RequireAuth } from './components/auth/AuthProvider'
 
 const queryClient = new QueryClient()
 
@@ -16,7 +19,11 @@ function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
+        <AuthProvider>
         <Routes>
+          <Route path="login" element={<LoginPage />} />
+          <Route path="register" element={<RegisterPage />} />
+          <Route element={<RequireAuth />}>
           <Route element={<AppShell />}>
             <Route index element={<DashboardPage />} />
             <Route path="applications" element={<ApplicationsPage />} />
@@ -26,7 +33,9 @@ function App() {
             <Route path="job-sites" element={<JobSitesPage />} />
             <Route path="inbox" element={<InboxPage />} />
           </Route>
+          </Route>
         </Routes>
+        </AuthProvider>
       </BrowserRouter>
     </QueryClientProvider>
   )

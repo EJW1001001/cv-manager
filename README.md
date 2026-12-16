@@ -1,6 +1,7 @@
 # CV Manager
 
-CV Manager is a local, single-user job-application assistant. It tracks every
+CV Manager is a multi-user job-application assistant (email + password accounts; each
+user only ever sees their own data). It tracks every
 application in one place, uses the DeepSeek LLM to pre-fill new applications from a
 pasted job posting, generates a one-page resume tailored to each job (LaTeX compiled to
 PDF with Tectonic), scores it against the posting like an ATS would, and
@@ -92,35 +93,51 @@ cp .env.example .env               # Windows: copy .env.example .env
 | `GMAIL_LOOKBACK_DAYS` | – | Days of mail to scan, default 14. |
 | `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | PostgreSQL | Optional; defaults `localhost:5432/resume_manager` as `postgres`. If the connection fails, SQLite is used and a warning is logged. |
 | `CV_MANAGER_SQLITE_PATH` | – | Optional SQLite file location. |
+| `APP_ENV` | Production | `production` turns on the strict checks below (default `development`). |
+| `SECRET_KEY` | **Production (mandatory)** | Signs session cookies and derives CSRF tokens. With `APP_ENV=production` the server **refuses to start** if it is missing, shorter than 32 characters or a placeholder. Generate one with `python -c "import secrets; print(secrets.token_urlsafe(48))"`. In development a random per-process key is used (sessions end on restart). Changing it logs everyone out. |
+| `SESSION_TTL_HOURS` | – | Session lifetime, default 168 (7 days). |
+| `COOKIE_SECURE` | Production behind HTTPS | `1` adds the `Secure` flag to the cookies and sends HSTS. Leave it off for plain `http://localhost`. |
+| `ALLOW_REGISTRATION` | – | `1`/`0`. Open sign-up; default **on in development, off in production**. |
+| `TRUST_PROXY_HEADERS` | Behind a reverse proxy | `1` makes login/sign-up throttling use the last `X-Forwarded-For` entry instead of the proxy's address. Only enable it when a proxy you control sets that header. |
+| `GMAIL_OWNER_EMAIL` | – | Account allowed to use the server-wide Gmail mailbox; default is the first registered user. |
 
 `.env` is git-ignored. Never commit it.
 
+### Accounts and data ownership
+
+Register on the login page (or `POST /api/auth/register`). Passwords are hashed with
+scrypt, sessions are opaque random tokens kept as SHA-256 in the database and sent in an
+`HttpOnly`, `SameSite=Lax` cookie; state-changing requests also need the `X-CSRF-Token`
+header (double-submit cookie, handled by the frontend). Login is throttled per IP+email
+and per IP, and unknown emails are indistinguishable from wrong passwords.
+
+Every row (applications, resumes, drafts, profile, email suggestions) belongs to a user and
+every query filters by it; personal files live in `storage/users/<id>/` (git-ignored).
+**Data from the earlier single-user version is adopted by the first account that registers**
+(rows are re-owned and `storage/profile.json`, `base_document.tex`, `characteristics_document.md`,
+`prompts.json` and `storage/resumes/*` are moved into that user's folder; it is idempotent and
+resumes at start-up if interrupted). Register that account yourself *before* exposing a
+deployment that holds old data, then set `ALLOW_REGISTRATION=0` if you do not want more users.
+
 ### 3. Your profile
 
-Your profile is edited in the Resume Viewer and stored in the database. It is imported
-once from `storage/profile.json`; later changes to that file are ignored. The file is **git-ignored on
-purpose**. Create it from the template and fill it in:
+Your profile is edited in the Resume Viewer and stored in the database (one per user).
+It can be imported once from `storage/users/<your id>/profile.json`; later changes to that file
+are ignored. Those files are **git-ignored on purpose**. Create it from the template and fill it in:
 
 ```bash
-cp storage/profile.example.json storage/profile.json
+mkdir -p storage/users/1 && cp storage/profile.example.json storage/users/1/profile.json
 ```
 
 If it is missing, the app falls back to the empty example (and logs a hint), so it
 still runs. Generated resumes then simply keep the contact details from your LaTeX
 template.
 
-Your resume template (`storage/base_document.tex`) and skills catalogue
-(`storage/characteristics_document.md`) hold your real CV text, so they are
-**git-ignored too**. The repository ships fictional templates next to them; copy and
-edit those:
-
-```bash
-cp storage/base_document.example.tex storage/base_document.tex
-cp storage/characteristics_document.example.md storage/characteristics_document.md
-```
-
-If they are missing, the app uses the examples (and logs a hint). Both can then be
-edited from the Resume Generator's document tabs.
+Your resume template (`base_document.tex`) and skills catalogue
+(`characteristics_document.md`) also live in `storage/users/<id>/` and hold your real CV text, so
+they are **git-ignored too**. The repository ships fictional templates in `storage/`
+(`*.example.*`); if a user has no file of their own the app uses those (and logs a hint), and
+both can be edited from the Resume Generator's document tabs, which creates the user's copy.
 
 ### 4. Tectonic (LaTeX engine)
 
@@ -160,8 +177,10 @@ Then open http://localhost:5173. Interactive API docs are at http://localhost:80
 Optional demo data for the dashboard (fictional companies):
 
 ```bash
-python -m Database.seed_mock_data --count 40
+python -m Database.seed_mock_data --user-email you@example.com --count 40
 ```
+
+The account must already be registered; `--reset` deletes only that account's applications and resumes.
 
 **Windows shortcut:** run `powershell -ExecutionPolicy Bypass -File launcher\install-shortcuts.ps1`
 once to create "CV Manager" / "Stop CV Manager" desktop shortcuts. They start both
@@ -170,9 +189,10 @@ servers hidden and open the browser.
 ## Testing
 
 ```bash
-# Backend: 133 tests. No network, API keys, PostgreSQL or Tectonic needed;
-# DeepSeek, Gmail and LaTeX compilation are mocked, and each test runs in a temp dir.
+# Backend: ~300 tests (about 40 s). No network, API keys, PostgreSQL or Tectonic needed;
+# DeepSeek, Gmail and LaTeX compilation are mocked, PostgreSQL is blocked, and each test runs in a temp dir.
 pytest
+pytest --cov=backend --cov=ai --cov=Database --cov-report=term-missing   # coverage (pytest-cov)
 ruff check .
 
 # Frontend
@@ -190,17 +210,22 @@ npm run build       # production build
 | `tests/test_deepseek_client.py` | HTTP error mapping, token-budget retries, JSON repair, LaTeX fix/shorten loop, ATS score coercion |
 | `tests/test_ai_helpers.py` | Prompt store, knowledge base, Tectonic wrapper, output paths, Gmail parsing and a fake IMAP session |
 | `tests/test_database_*.py` | SQLite fallback, SQL translation, date handling, PostgreSQL rollback |
+| `tests/test_auth.py` | Register/login/logout/me, password policy, cookies, CSRF, rate limits, 401 on every route, security headers, production start-up checks, legacy-data adoption and migrations |
+| `tests/test_isolation.py` | User A vs user B on every resource (applications, files, profile, documents, drafts, jobs, inbox) |
+| `tests/test_hardening.py` | Cross-user route matrix, non-ASCII credentials, sign-up throttling, proxy IP, upload limits and path traversal, untrusted LLM output, seed CLI, migration DDL |
+| `tests/test_ai_more.py` | LaTeX source safety, LLM wrapper functions, Gmail parsing edge cases |
 
 ## Project structure
 
 ```
 cv-manager/
 ├── backend/app/
-│   ├── main.py            # FastAPI app, CORS, router registration, /api/health
-│   ├── deps.py            # shared Database dependency
-│   ├── api/               # routers: applications, ats, dashboard, inbox, profile
+│   ├── main.py            # FastAPI app, CORS, security headers, router registration, /api/health
+│   ├── config.py          # environment settings (SECRET_KEY, cookies, registration...)
+│   ├── deps.py            # shared Database, current session/user, CSRF check
+│   ├── api/               # routers: auth, applications, ats, dashboard, inbox, profile
 │   ├── schemas/           # Pydantic request/response models
-│   └── services/          # business logic + background job runner
+│   └── services/          # business logic, auth_service, user_storage, background job runner
 ├── Database/
 │   ├── database.py        # PostgreSQL connection with SQLite fallback, schema/migrations
 │   ├── queries.py         # all SQL (PostgreSQL dialect)
@@ -218,7 +243,7 @@ cv-manager/
 │   ├── pages/             # dashboard, applications, add-application, ats, inbox, profile, job-sites
 │   ├── components/layout/ # AppShell (navigation)
 │   ├── types/ theme/ utils/
-├── storage/               # prompts.json + *.example.* templates (your real CV files are git-ignored)
+├── storage/               # *.example.* templates; users/<id>/ holds each user's files (git-ignored)
 ├── launcher/              # Windows start/stop scripts and shortcut installer
 ├── tests/                 # pytest suite
 └── docs/                  # ARCHITECTURE.md, GUIA_DE_LECTURA.md
@@ -226,7 +251,11 @@ cv-manager/
 
 ## Known limitations and roadmap
 
-- **Single user, local only**: there is no authentication, and CORS is restricted to `localhost:5173`. Do not expose the server on a network.
+- **Deployment**: run behind an HTTPS reverse proxy with `APP_ENV=production`, a strong `SECRET_KEY`, `COOKIE_SECURE=1` and `TRUST_PROXY_HEADERS=1`; the proxy must also cap request body size (the app refuses resume uploads over 10 MB but the body is read first). CORS is open only to `localhost:5173` in development and not at all in production.
+- **Throttling is in memory** (login, password change, sign-up), so it needs the single worker and resets on restart.
+- **No password reset / email verification / 2FA** yet; the password policy is length-based (10-256 characters), not a breached-password check. Sign-up reveals whether an email is registered (`email_taken`, required by the contract), mitigated by a per-IP sign-up limit.
+- **Gmail is one server-wide mailbox** (`.env`), usable only by `GMAIL_OWNER_EMAIL` or the first user; per-user mailboxes need per-user credentials. `email_suggestions.message_id` is still globally unique.
+- **Generated PDF paths** are returned to the owner in API responses (`pdf_path`, `resume_filepath`).
 - **In-memory jobs**: background jobs live in the server process, so they are lost on restart and require a single Uvicorn worker. A persistent queue (e.g. RQ, or a jobs table) would remove both limits.
 - **Schema migrations** are idempotent `CREATE/ALTER ... IF NOT EXISTS` statements run at start-up, not a versioned tool such as Alembic.
 - **Gmail** uses IMAP with an App Password rather than OAuth.

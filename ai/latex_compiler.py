@@ -6,6 +6,7 @@ then at ``bin/tectonic`` (or ``bin/tectonic.exe``) inside the repo; ``bin/`` is
 git-ignored, see the README for installation. Tests mock :func:`compile_latex`.
 """
 
+import re
 import shutil
 import subprocess
 import tempfile
@@ -21,6 +22,29 @@ COMPILE_TIMEOUT = 90
 
 class LatexCompileError(Exception):
     """Compilation failed; the message holds the last lines of the compiler log."""
+
+
+# The source is user-edited text and also LLM output steered by a job posting, so it is untrusted:
+# a line such as ``\input{/etc/passwd}`` would print a server file into the user's PDF.
+_FILE_COMMAND = re.compile(
+    r"\\(?:input|include|InputIfFileExists|includegraphics|openin|verbatiminput|lstinputlisting|"
+    r"includepdf|bibliography|addbibresource)(?![a-zA-Z])\s*(?:\d+\s*=?\s*)?(?:\[[^\]]*\]\s*)*\{?\s*([^}\s]*)"
+)
+_SHELL_OR_WRITE = re.compile(r"\\(?:write18|openout|ShellEscape|directlua)(?![a-zA-Z])|\\immediate\s*\\write(?![a-zA-Z])")
+
+
+def check_source_is_safe(source: str) -> None:
+    """Reject LaTeX that writes files, runs commands or reads outside the working folder.
+
+    Raises:
+        LatexCompileError: The source uses one of those features.
+    """
+    if _SHELL_OR_WRITE.search(source):
+        raise LatexCompileError("The LaTeX source uses a file-writing or shell command, which is not allowed.")
+    for match in _FILE_COMMAND.finditer(source):
+        target = match.group(1)
+        if target.startswith(("/", "\\", "~")) or ".." in target or ":" in target:
+            raise LatexCompileError(f"The LaTeX source reads a file outside its folder ({target!r}), which is not allowed.")
 
 
 def _tectonic_path() -> str:
@@ -50,6 +74,7 @@ def compile_latex(source: str, output_pdf_path: str) -> str:
         LatexCompileError: Tectonic missing, compilation error or timeout. The message is
             the log tail, which is what the LLM "fix" prompt receives.
     """
+    check_source_is_safe(source)
     tectonic = _tectonic_path()
 
     with tempfile.TemporaryDirectory() as tmp_dir:

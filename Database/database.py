@@ -23,16 +23,23 @@ import psycopg
 from dotenv import load_dotenv
 from psycopg.rows import dict_row
 
+# Raised by either engine when a UNIQUE / FOREIGN KEY constraint is violated.
+INTEGRITY_ERRORS = (sqlite3.IntegrityError, psycopg.errors.IntegrityError)
+
 logger = logging.getLogger("uvicorn.error")
 
 DEFAULT_SQLITE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "storage", "cv_manager.sqlite3")
 
 Params = tuple | list | None
 
+# Tables whose rows belong to a user (``resume_draft_messages`` hangs off ``resume_drafts``).
+# Hard-coded identifiers: they are interpolated into DDL below.
+DOMAIN_TABLES = ("profile", "resumes", "applications", "resume_drafts", "email_suggestions")
+
 # SQLite has no date types, so these columns come back as text and are decoded.
 # Only these: decoding every column would turn a note such as "2026-10-01" into a date.
 TEMPORAL_COLUMNS = frozenset(
-    {"date_sent", "date_closed", "interview_date", "received_at", "created_at", "updated_at"}
+    {"date_sent", "date_closed", "interview_date", "received_at", "created_at", "updated_at", "expires_at"}
 )
 
 
@@ -185,6 +192,26 @@ class Database:
             return
 
         self.execute("""
+            CREATE TABLE IF NOT EXISTS users (
+                id SERIAL PRIMARY KEY,
+                email TEXT NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL,
+                display_name TEXT,
+                created_at TIMESTAMP NOT NULL DEFAULT NOW()
+            )
+        """)
+
+        self.execute("""
+            CREATE TABLE IF NOT EXISTS sessions (
+                id SERIAL PRIMARY KEY,
+                token_hash TEXT NOT NULL UNIQUE,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+                expires_at TIMESTAMP NOT NULL
+            )
+        """)
+
+        self.execute("""
             CREATE TABLE IF NOT EXISTS profile (
                 id INTEGER PRIMARY KEY,
                 data TEXT NOT NULL,
@@ -304,8 +331,43 @@ class Database:
             )
         """)
 
+        # Multi-user: every domain row belongs to a user. NULL means "legacy single-user
+        # data not adopted yet" (see auth_service.adopt_legacy_data).
+        for table in DOMAIN_TABLES:
+            self.execute(
+                f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id) ON DELETE CASCADE"
+            )
+        self._ensure_indexes()
+
+    def _ensure_indexes(self) -> None:
+        """Create the ``user_id`` / session indexes (same syntax on both engines)."""
+        for table in DOMAIN_TABLES:
+            self.execute(f"CREATE INDEX IF NOT EXISTS idx_{table}_user ON {table}(user_id)")
+        self.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_profile_user_unique ON profile(user_id)")
+        self.execute("CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)")
+
     def _ensure_sqlite_schema(self) -> None:
         """SQLite version of :meth:`ensure_schema` (no ``ADD COLUMN IF NOT EXISTS`` there)."""
+        self.connection.execute("""
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                email TEXT NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL,
+                display_name TEXT,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
+        self.connection.execute("""
+            CREATE TABLE IF NOT EXISTS sessions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                token_hash TEXT NOT NULL UNIQUE,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                expires_at TIMESTAMP NOT NULL
+            )
+        """)
+
         self.connection.execute("""
             CREATE TABLE IF NOT EXISTS profile (
                 id INTEGER PRIMARY KEY,
@@ -411,6 +473,13 @@ class Database:
             )
         """)
 
+        for table in DOMAIN_TABLES:
+            self._ensure_column(table, 'user_id', 'INTEGER REFERENCES users(id) ON DELETE CASCADE')
+        self.connection.commit()
+        for table in DOMAIN_TABLES:
+            self.connection.execute(f"CREATE INDEX IF NOT EXISTS idx_{table}_user ON {table}(user_id)")
+        self.connection.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_profile_user_unique ON profile(user_id)")
+        self.connection.execute("CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)")
         self.connection.commit()
 
     def _ensure_column(self, table_name: str, column_name: str, column_sql: str) -> None:

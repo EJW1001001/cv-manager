@@ -97,8 +97,8 @@ def test_analyze_success_with_cv(client, monkeypatch):
 # --- dashboard / profile -----------------------------------------------------
 
 
-def test_dashboard_overview(client, db):
-    make_application(db, ats_score=90)
+def test_dashboard_overview(client, db, user):
+    make_application(db, user, ats_score=90)
     body = client.get("/api/dashboard/overview").json()
     assert body["kpis"]["total_applications"] == 1 and body["kpis"]["avg_ats_score"] == 90.0
 
@@ -235,8 +235,8 @@ def test_unknown_job_and_draft(client):
     assert client.get("/api/ats/drafts/1/pdf").status_code == 404
 
 
-def test_cancel_job(client):
-    job_id = job_runner.start_job(lambda: time.sleep(0.2))
+def test_cancel_job(client, user):
+    job_id = job_runner.start_job(lambda: time.sleep(0.2), owner=user)
     assert client.post(f"/api/ats/jobs/{job_id}/cancel").status_code == 204
     assert client.get(f"/api/ats/jobs/{job_id}").json()["status"] == "cancelled"
 
@@ -249,10 +249,10 @@ def test_inbox_status_and_unconfigured_sync(client):
     assert client.post("/api/inbox/sync").status_code == 400
 
 
-def test_inbox_sync_and_review(client, db, monkeypatch):
+def test_inbox_sync_and_review(client, db, user, monkeypatch):
     monkeypatch.setenv("GMAIL_ADDRESS", "me@example.com")
     monkeypatch.setenv("GMAIL_APP_PASSWORD", "secret")
-    app_id = make_application(db)
+    app_id = make_application(db, user)
     monkeypatch.setattr(
         inbox_service.gmail_client, "fetch_job_emails",
         lambda company_names, skip_message_ids: {

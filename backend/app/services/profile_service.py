@@ -1,6 +1,7 @@
 """Candidate profile (personal details shown in the Resume Viewer and stamped on drafts).
 
-The profile lives in the database (table ``profile``) as an ordered list of sections, each
+Each user has their own profile. It lives in the database (table ``profile``, one row per
+``user_id``) as an ordered list of sections, each
 with ordered fields::
 
     [{"id": "personal_information", "title": "Personal Information",
@@ -9,8 +10,9 @@ with ordered fields::
 ``id`` never changes, so the app keeps finding ``full_name``, ``email``, ... after the
 user renames a title; ``label`` is the editable title.
 
-The first time it is read, the table is filled from ``storage/profile.json`` (git-ignored,
-personal data). From then on that file is ignored. Without it, the empty
+The first time it is read, the table is filled from ``storage/users/<id>/profile.json``
+(git-ignored, personal data; the pre-login ``storage/profile.json`` is moved there when the
+first account is created). From then on that file is ignored. Without it, the shared empty
 ``storage/profile.example.json`` is shown and nothing is stored until the user edits.
 """
 
@@ -20,7 +22,8 @@ from typing import Any
 
 from Database.queries import GET_PROFILE, UPSERT_PROFILE
 
-PROFILE_PATH = Path("storage/profile.json")
+from . import user_storage
+
 EXAMPLE_PROFILE_PATH = Path("storage/profile.example.json")
 
 SECTION_ORDER = (
@@ -77,31 +80,32 @@ def _sections_from_file(data: dict[str, Any]) -> list[dict[str, Any]]:
     return sections
 
 
-def get_sections(db) -> list[dict[str, Any]]:
+def get_sections(db, user_id: int) -> list[dict[str, Any]]:
     """Return the stored profile, importing ``profile.json`` on first use.
 
     Raises:
         ProfileError: Nothing is stored and no usable profile file exists.
     """
-    row = db.fetch_one(GET_PROFILE)
+    row = db.fetch_one(GET_PROFILE, (user_id,))
     if row:
         return json.loads(row["data"])
-    if PROFILE_PATH.exists():
-        return save_sections(db, _sections_from_file(_read_file(PROFILE_PATH)))
+    profile_path = user_storage.profile_path(user_id)
+    if profile_path.exists():
+        return save_sections(db, user_id, _sections_from_file(_read_file(profile_path)))
     if EXAMPLE_PROFILE_PATH.exists():
         return _sections_from_file(_read_file(EXAMPLE_PROFILE_PATH))
     raise ProfileError(
-        f"No profile found. Create {PROFILE_PATH} (copy {EXAMPLE_PROFILE_PATH} and fill it in)."
+        f"No profile found. Create {profile_path} (copy {EXAMPLE_PROFILE_PATH} and fill it in)."
     )
 
 
-def save_sections(db, sections: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Replace the stored profile, keeping the given order of sections and fields."""
-    db.execute(UPSERT_PROFILE, (json.dumps(sections, ensure_ascii=False),))
+def save_sections(db, user_id: int, sections: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Replace the user's stored profile, keeping the given order of sections and fields."""
+    db.execute(UPSERT_PROFILE, (user_id, json.dumps(sections, ensure_ascii=False)))
     return sections
 
 
-def load_profile(db) -> dict[str, Any]:
+def load_profile(db, user_id: int) -> dict[str, Any]:
     """Return the profile as ``{section_id: {field_id: value}}``.
 
     ``languages`` keeps its list shape: ``[{"language": label, "level": value}]``.
@@ -110,7 +114,7 @@ def load_profile(db) -> dict[str, Any]:
         ProfileError: See :func:`get_sections`.
     """
     profile: dict[str, Any] = {}
-    for section in get_sections(db):
+    for section in get_sections(db, user_id):
         if section["id"] == "languages":
             profile["languages"] = [
                 {"language": field["label"], "level": field["value"]} for field in section["fields"]
@@ -120,10 +124,10 @@ def load_profile(db) -> dict[str, Any]:
     return profile
 
 
-def full_name(db) -> str:
+def full_name(db, user_id: int) -> str:
     """Return the candidate's full name, or ``""`` if no usable profile is available."""
     try:
-        info = load_profile(db).get("personal_information") or {}
+        info = load_profile(db, user_id).get("personal_information") or {}
     except ProfileError:
         return ""
     return str(info.get("full_name") or "").strip()

@@ -6,21 +6,23 @@ Flow: :func:`sync_inbox` fetches unseen job-looking emails over IMAP
 user accepts a suggestion (:func:`accept_suggestion`) in the Inbox page.
 """
 
+import os
 from datetime import date
 from typing import Any, Literal
 
-from ai import deepseek_client, gmail_client
+from ai import deepseek_client, gmail_client, prompts
 from Database.queries import (
     GET_ALL_APPLICATIONS,
     GET_EMAIL_SUGGESTION,
     GET_EMAIL_SUGGESTIONS,
+    GET_FIRST_USER_ID,
     GET_PROCESSED_EMAIL_IDS,
     INSERT_EMAIL_SUGGESTION,
     UPDATE_EMAIL_SUGGESTION_STATE,
 )
 
 from ..schemas.application import APPLICATION_STATUSES, ApplicationCreate, ApplicationUpdate
-from . import application_service
+from . import application_service, user_storage
 
 CATEGORIES = {
     "application_received", "interview", "assessment", "rejection", "offer",
@@ -35,9 +37,26 @@ STATE_FILTERS = {
 }
 
 
-def get_status() -> dict[str, Any]:
-    """Return whether Gmail credentials are configured (never the password itself)."""
-    return gmail_client.status()
+def _is_mailbox_owner(db, user: dict[str, Any]) -> bool:
+    """Whether ``user`` owns the server's Gmail mailbox.
+
+    The IMAP credentials are server-wide (``.env``), so the mailbox's contents must reach
+    only one account: ``GMAIL_OWNER_EMAIL`` if set, otherwise the first registered user (who
+    also adopted the pre-login data). Everyone else sees Gmail as "not configured".
+    """
+    owner_email = os.getenv("GMAIL_OWNER_EMAIL", "").strip().lower()
+    if owner_email:
+        return user["email"].lower() == owner_email
+    first = db.fetch_one(GET_FIRST_USER_ID)
+    return bool(first) and first["id"] == user["id"]
+
+
+def get_status(db, user: dict[str, Any]) -> dict[str, Any]:
+    """Return whether Gmail is usable by ``user`` (never the password itself)."""
+    status = gmail_client.status()
+    if not _is_mailbox_owner(db, user):
+        return {**status, "configured": False, "address": ""}
+    return status
 
 
 def _parse_date(value: Any) -> str | None:
@@ -61,6 +80,8 @@ def _clean_result(
     Returns:
         ``(email_index, fields)`` or ``None`` when the result cannot be matched to an email.
     """
+    if not isinstance(result, dict):
+        return None
     try:
         index = int(result.get("email_index"))
     except (TypeError, ValueError):
@@ -68,16 +89,19 @@ def _clean_result(
     if not 0 <= index < len(emails):
         return None
 
-    category = result.get("category") if result.get("category") in CATEGORIES else "other_update"
+    # isinstance first: the LLM (steered by an email's text) may return a list or dict, which
+    # would make the ``in`` checks below raise TypeError and abort the whole sync.
+    category = result.get("category")
+    category = category if isinstance(category, str) and category in CATEGORIES else "other_update"
     if not result.get("is_job_related", True):
         category = "not_job_related"
 
     application_id = result.get("application_id")
-    if application_id not in application_ids:
+    if isinstance(application_id, bool) or not isinstance(application_id, int) or application_id not in application_ids:
         application_id = None
 
     suggested_status = result.get("suggested_status")
-    if suggested_status not in APPLICATION_STATUSES:
+    if not isinstance(suggested_status, str) or suggested_status not in APPLICATION_STATUSES:
         suggested_status = None
 
     return index, {
@@ -91,7 +115,7 @@ def _clean_result(
     }
 
 
-def sync_inbox(db) -> dict[str, int]:
+def sync_inbox(db, user_id: int) -> dict[str, int]:
     """Fetch, classify and store new job-related emails. Runs as a background job.
 
     Returns:
@@ -102,8 +126,13 @@ def sync_inbox(db) -> dict[str, int]:
         ai.gmail_client.GmailError: Gmail is not configured or unreachable.
         ai.deepseek_client.DeepSeekError: Classification failed.
     """
-    applications = db.fetch_all(GET_ALL_APPLICATIONS)
-    processed = {row["message_id"] for row in db.fetch_all(GET_PROCESSED_EMAIL_IDS)}
+    with prompts.use_prompts_path(user_storage.prompts_path(user_id)):
+        return _sync_inbox(db, user_id)
+
+
+def _sync_inbox(db, user_id: int) -> dict[str, int]:
+    applications = db.fetch_all(GET_ALL_APPLICATIONS, (user_id,))
+    processed = {row["message_id"] for row in db.fetch_all(GET_PROCESSED_EMAIL_IDS, (user_id,))}
 
     fetched = gmail_client.fetch_job_emails(
         company_names=[app["company"] for app in applications],
@@ -134,6 +163,7 @@ def sync_inbox(db) -> dict[str, int]:
             db.execute(
                 INSERT_EMAIL_SUGGESTION,
                 (
+                    user_id,
                     item["message_id"],
                     item["from"],
                     item["subject"],
@@ -162,9 +192,9 @@ def sync_inbox(db) -> dict[str, int]:
     }
 
 
-def list_suggestions(db, view: Literal["pending", "history"]) -> list[dict[str, Any]]:
-    """Return pending suggestions, or the accepted/dismissed history, newest first."""
-    return db.fetch_all(GET_EMAIL_SUGGESTIONS, STATE_FILTERS[view])
+def list_suggestions(db, user_id: int, view: Literal["pending", "history"]) -> list[dict[str, Any]]:
+    """Return the user's pending suggestions, or the accepted/dismissed history, newest first."""
+    return db.fetch_all(GET_EMAIL_SUGGESTIONS, (user_id, *STATE_FILTERS[view]))
 
 
 def _email_note(suggestion: dict[str, Any]) -> str:
@@ -176,6 +206,7 @@ def _email_note(suggestion: dict[str, Any]) -> str:
 
 def accept_suggestion(
     db,
+    user_id: int,
     suggestion_id: int,
     application_id: int | None = None,
     status: str | None = None,
@@ -185,6 +216,7 @@ def accept_suggestion(
 
     Args:
         db: The shared database.
+        user_id: The signed-in user; only their suggestions and applications are touched.
         suggestion_id: The suggestion to accept.
         application_id: Override the application the LLM matched.
         status: Override the suggested status (ignored if not a known status).
@@ -197,7 +229,7 @@ def accept_suggestion(
         LookupError: The suggestion or its target application does not exist.
         ValueError: The suggestion was already accepted or dismissed.
     """
-    suggestion = db.fetch_one(GET_EMAIL_SUGGESTION, (suggestion_id,))
+    suggestion = db.fetch_one(GET_EMAIL_SUGGESTION, (suggestion_id, user_id))
     if not suggestion:
         raise LookupError("Suggestion not found")
     if suggestion["state"] != "pending":
@@ -210,6 +242,7 @@ def accept_suggestion(
     if create_new or (application_id is None and suggestion["application_id"] is None):
         created = application_service.create_application(
             db,
+            user_id,
             ApplicationCreate(
                 company=suggestion["company"] or "Unknown company",
                 job=suggestion["job"] or "Unknown position",
@@ -219,24 +252,24 @@ def accept_suggestion(
         )
         target_id = created["id"]
         if interview_date:
-            _apply_changes(db, target_id, None, interview_date, None)
+            _apply_changes(db, user_id, target_id, None, interview_date, None)
     else:
         target_id = application_id if application_id is not None else suggestion["application_id"]
-        if not _apply_changes(db, target_id, status, interview_date, note):
+        if not _apply_changes(db, user_id, target_id, status, interview_date, note):
             raise LookupError("The matched application no longer exists.")
 
-    db.execute(UPDATE_EMAIL_SUGGESTION_STATE, ("accepted", target_id, suggestion_id))
+    db.execute(UPDATE_EMAIL_SUGGESTION_STATE, ("accepted", target_id, suggestion_id, user_id))
     return target_id
 
 
 def _apply_changes(
-    db, application_id: int, status: str | None, interview_date: Any, note: str | None
+    db, user_id: int, application_id: int, status: str | None, interview_date: Any, note: str | None
 ) -> bool:
     """Merge status / interview date / note into an application. ``False`` if it is gone.
 
     Moving to Rejected or Accepted also stamps ``date_closed`` unless it is already set.
     """
-    application = application_service.get_application(db, application_id)
+    application = application_service.get_application(db, user_id, application_id)
     if not application:
         return False
 
@@ -251,17 +284,19 @@ def _apply_changes(
     if note:
         fields["notes"] = f"{fields['notes']}\n{note}".strip() if fields["notes"] else note
 
-    application_service.update_application(db, application_id, ApplicationUpdate(**fields))
+    application_service.update_application(db, user_id, application_id, ApplicationUpdate(**fields))
     return True
 
 
-def dismiss_suggestion(db, suggestion_id: int) -> None:
+def dismiss_suggestion(db, user_id: int, suggestion_id: int) -> None:
     """Mark a suggestion as dismissed without changing any application.
 
     Raises:
         LookupError: The suggestion does not exist.
     """
-    suggestion = db.fetch_one(GET_EMAIL_SUGGESTION, (suggestion_id,))
+    suggestion = db.fetch_one(GET_EMAIL_SUGGESTION, (suggestion_id, user_id))
     if not suggestion:
         raise LookupError("Suggestion not found")
-    db.execute(UPDATE_EMAIL_SUGGESTION_STATE, ("dismissed", suggestion["application_id"], suggestion_id))
+    db.execute(
+        UPDATE_EMAIL_SUGGESTION_STATE, ("dismissed", suggestion["application_id"], suggestion_id, user_id)
+    )

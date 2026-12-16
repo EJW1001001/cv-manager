@@ -12,6 +12,9 @@ from ai import gmail_client, knowledge_base, latex_compiler, prompts, resume_ren
 # --- prompts -----------------------------------------------------------------
 
 
+PROMPTS_FILE = "storage/users/1/prompts.json"
+
+
 def test_render_system_prompt_fills_placeholders_and_appends_contract():
     text = prompts.render_system_prompt("analyze_application", statuses="A, B")
     assert "one of A, B" in text
@@ -19,47 +22,50 @@ def test_render_system_prompt_fills_placeholders_and_appends_contract():
 
 
 def test_render_leaves_latex_braces_alone(isolated_cwd):
-    prompts.save_prompts({"fix_latex": "Fix \\begin{document} {admissibility}"})
-    text = prompts.render_system_prompt("fix_latex")
+    prompts.save_prompts({"fix_latex": "Fix \\begin{document} {admissibility}"}, PROMPTS_FILE)
+    with prompts.use_prompts_path(PROMPTS_FILE):
+        text = prompts.render_system_prompt("fix_latex")
     assert "\\begin{document}" in text and "{admissibility}" in text
 
 
 def test_save_and_reset_prompt_override(isolated_cwd):
-    listed = prompts.save_prompts({"evaluate_ats": "Custom"})
+    listed = prompts.save_prompts({"evaluate_ats": "Custom"}, PROMPTS_FILE)
     entry = next(item for item in listed if item["key"] == "evaluate_ats")
     assert entry["is_custom"] and entry["content"] == "Custom"
 
-    listed = prompts.save_prompts({"evaluate_ats": None})
+    listed = prompts.save_prompts({"evaluate_ats": None}, PROMPTS_FILE)
     entry = next(item for item in listed if item["key"] == "evaluate_ats")
     assert not entry["is_custom"] and entry["content"] == entry["default"]
 
 
 def test_saving_the_default_text_is_not_an_override(isolated_cwd):
     default = prompts.PROMPT_DEFINITIONS["fix_latex"]["default"]
-    prompts.save_prompts({"fix_latex": default})
-    assert prompts._load_overrides() == {}
+    prompts.save_prompts({"fix_latex": default}, PROMPTS_FILE)
+    assert prompts._load_overrides(PROMPTS_FILE) == {}
 
 
 def test_unknown_prompt_key_raises_and_saves_nothing(isolated_cwd):
     with pytest.raises(KeyError):
-        prompts.save_prompts({"evaluate_ats": "x", "nope": "y"})
-    assert prompts._load_overrides() == {}
+        prompts.save_prompts({"evaluate_ats": "x", "nope": "y"}, PROMPTS_FILE)
+    assert prompts._load_overrides(PROMPTS_FILE) == {}
 
 
 def test_corrupt_prompts_file_is_ignored(isolated_cwd):
-    (isolated_cwd / "storage" / "prompts.json").write_text("{broken", encoding="utf-8")
-    assert prompts._load_overrides() == {}
+    (isolated_cwd / PROMPTS_FILE).parent.mkdir(parents=True, exist_ok=True)
+    (isolated_cwd / PROMPTS_FILE).write_text("{broken", encoding="utf-8")
+    assert prompts._load_overrides(PROMPTS_FILE) == {}
 
 
 # --- knowledge base ----------------------------------------------------------
 
 
 def test_knowledge_base_roundtrip(isolated_cwd):
-    assert knowledge_base.load_base_document() == ""
-    knowledge_base.save_base_document("\\documentclass{article}")
-    knowledge_base.save_characteristics_document("# Skills")
-    assert knowledge_base.load_base_document() == "\\documentclass{article}"
-    assert knowledge_base.load_characteristics_document() == "# Skills"
+    base, characteristics = "storage/users/1/base.tex", "storage/users/1/chars.md"
+    assert knowledge_base.load_base_document(base) == ""
+    knowledge_base.save_base_document("\\documentclass{article}", base)
+    knowledge_base.save_characteristics_document("# Skills", characteristics)
+    assert knowledge_base.load_base_document(base) == "\\documentclass{article}"
+    assert knowledge_base.load_characteristics_document(characteristics) == "# Skills"
 
 
 # --- LaTeX compiler (Tectonic mocked) ----------------------------------------
@@ -112,9 +118,9 @@ def test_compile_latex_timeout(monkeypatch, tmp_path):
 
 
 def test_output_path_is_under_resumes_dir(isolated_cwd):
-    pdf = resume_renderer.output_path(7, "20260101000000")
+    pdf = resume_renderer.output_path(7, "20260101000000", "storage/users/1/resumes")
     assert pdf.endswith("draft_7_20260101000000.pdf")
-    assert (isolated_cwd / "storage" / "resumes").is_dir()
+    assert (isolated_cwd / "storage" / "users" / "1" / "resumes").is_dir()
 
 
 # --- Gmail parsing (no network) ----------------------------------------------
@@ -232,9 +238,10 @@ def test_knowledge_base_falls_back_to_example_template(isolated_cwd):
     (storage / "base_document.example.tex").write_text("EXAMPLE TEX", encoding="utf-8")
     (storage / "characteristics_document.example.md").write_text("# Example", encoding="utf-8")
 
-    assert knowledge_base.load_base_document() == "EXAMPLE TEX"
-    assert knowledge_base.load_characteristics_document() == "# Example"
+    base, characteristics = "storage/users/1/base_document.tex", "storage/users/1/characteristics_document.md"
+    assert knowledge_base.load_base_document(base) == "EXAMPLE TEX"
+    assert knowledge_base.load_characteristics_document(characteristics) == "# Example"
 
-    # Once the real file exists it always wins over the example.
-    knowledge_base.save_base_document("REAL TEX")
-    assert knowledge_base.load_base_document() == "REAL TEX"
+    # Once the user's real file exists it always wins over the example.
+    knowledge_base.save_base_document("REAL TEX", base)
+    assert knowledge_base.load_base_document(base) == "REAL TEX"
